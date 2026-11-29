@@ -4,7 +4,7 @@ import type { InlineKeyboard } from "./telegram";
 import { fetchDay, fetchLessons, humanDate, mskDate, mskHour, mskTime, mskToUnix } from "./schedule";
 import { escapeHtml } from "./telegram";
 import { compareOptions } from "./transport";
-import { onUniCallback, showUni, uniRefreshKb, uniText } from "./journeys";
+import { onUniCallback, showUni, uniRefreshKb, uniText, type PlanLine } from "./journeys";
 
 /** Настройки дороги домой. */
 export const COMMUTE = {
@@ -159,20 +159,16 @@ async function homeText(ctx: Ctx, chatId: number, mode: "live" | "quick" = "live
   let planLine: string;
   try {
     const plan = await todayPlan(ctx);
-    if (!plan.end) planLine = "Сегодня пар нет.";
-    else if (plan.sent || await ctx.store.hasCommuteView(chatId, "home", plan.date)) {
-      planLine = `Сегодня пары до ${plan.end}.`;
-    } else {
-      planLine = `Сегодня пары до ${plan.end}, напомню в ${mskTime(plan.notifyAt!)}.`;
-    }
+    const pending = subscribed && !plan.sent && !(await ctx.store.hasCommuteView(chatId, "home", plan.date));
+    planLine = !plan.end ? "📅 Сегодня пар нет"
+      : `📅 Пары до ${plan.end}${pending ? ` · 🔔 напомню в ${mskTime(plan.notifyAt!)}` : ""}`;
   } catch {
-    planLine = "Расписание сейчас не загрузилось.";
+    planLine = "📅 Расписание сейчас не загрузилось";
   }
-  const auto = subscribed
-    ? `Сообщение через ${COMMUTE.offsetMin} мин после последней пары: <b>включено</b>.`
-    : `Сообщение через ${COMMUTE.offsetMin} мин после последней пары: <b>выключено</b>.`;
-  const body = await commuteMessage(ctx, "Дорога домой", mode);
-  return { text: `${body}\n\n${planLine}\n${auto}`, kb: homeKb(subscribed) };
+  const body = await commuteMessage(ctx, "🏠 Дорога домой", mode);
+  return { text: `${body}
+
+${planLine}`, kb: homeKb(subscribed) };
 }
 
 /**
@@ -248,27 +244,26 @@ export async function onScheduleCallback(ctx: Ctx, data: string, chatId: number,
 
 // ---------------- Дорога в вуз ----------------
 
-async function uniPlanLine(ctx: Ctx, chatId: number) {
+async function uniPlanLine(ctx: Ctx, chatId: number): Promise<PlanLine> {
   try {
     const plan = await todayPlan(ctx);
     const morningAt = morningTime(plan);
-    if (!plan.start || morningAt === null) return "Сегодня пар нет.";
-    if (now() >= mskToUnix(plan.date, plan.start)) return `Сегодня первая пара была в ${plan.start}.`;
-    if (plan.morningSent || await ctx.store.hasCommuteView(chatId, "uni", plan.date)) {
-      return `Сегодня первая пара в ${plan.start}.`;
-    }
-    return `Сегодня первая пара в ${plan.start}, напомню в ${mskTime(morningAt)}.`;
+    if (!plan.start || morningAt === null) return () => "📅 Сегодня пар нет";
+    if (now() >= mskToUnix(plan.date, plan.start)) return () => `📅 Первая пара была в ${plan.start}`;
+    const viewed = plan.morningSent || await ctx.store.hasCommuteView(chatId, "uni", plan.date);
+    return (subscribed) =>
+      `📅 Первая пара в ${plan.start}${subscribed && !viewed ? ` · 🔔 напомню в ${mskTime(morningAt)}` : ""}`;
   } catch {
-    return "Расписание сейчас не загрузилось.";
+    return () => "📅 Расписание сейчас не загрузилось";
   }
 }
 
 export async function showUniScreen(ctx: Ctx, chatId: number) {
   await ctx.store.recordCommuteView(chatId, "uni", mskDate(now()));
-  await showUni(ctx, chatId, await uniPlanLine(ctx, chatId), COMMUTE.leaveBeforeMin);
+  await showUni(ctx, chatId, await uniPlanLine(ctx, chatId));
 }
 
 export async function onUniScreenCallback(ctx: Ctx, data: string, chatId: number, messageId: number, cbId: string) {
   if (data === "uni:refresh") await ctx.store.recordCommuteView(chatId, "uni", mskDate(now()));
-  await onUniCallback(ctx, data, chatId, messageId, cbId, await uniPlanLine(ctx, chatId), COMMUTE.leaveBeforeMin);
+  await onUniCallback(ctx, data, chatId, messageId, cbId, await uniPlanLine(ctx, chatId));
 }

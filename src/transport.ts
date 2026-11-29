@@ -211,18 +211,16 @@ interface HomePlan {
   arrival: number;
   estimated: boolean;
   path: string;
+  bus: string; // автобус последнего участка
 }
 
-function arrivalTime(at: number, now: number) {
-  const wait = at - now;
-  const remaining = wait === 0 ? "сейчас" : wait < 60 ? "меньше минуты" : `через ${Math.round(wait / 60)} мин`;
-  return `${mskTime(at)} (${remaining})`;
-}
+export const KIND_ICON: Record<StopKind, string> = { bus: "🚌", tram: "🚋", trolley: "🚎" };
 
-function pastTime(at: number, now: number) {
-  const elapsed = now - at;
-  const ago = elapsed < 60 ? "меньше минуты назад" : `${Math.round(elapsed / 60)} мин назад`;
-  return `${mskTime(at)} (${ago})`;
+const capitalize = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+function inMin(at: number, now: number) {
+  const wait = Math.round((at - now) / 60);
+  return wait <= 0 ? "сейчас" : `через ${wait} мин`;
 }
 
 const METRO_BUS_STOP = 2068;
@@ -255,7 +253,8 @@ function busHome(route: keyof typeof HOME_BUSES, at: number, estimated: boolean,
   return {
     arrival: at + (ride + walk) * 60,
     estimated,
-    path: `автобус ${route} в ${mskTime(at)} → ${stop} в ${mskTime(at + ride * 60)} → ${walk} мин пешком`,
+    bus: route,
+    path: `автобус ${route} в ${mskTime(at)} → ${stop}, ${walk} мин пешком`,
   };
 }
 
@@ -277,7 +276,8 @@ function homePlan(stop: Stop, dep: Departure, transfer: Vehicle[] | null): HomeP
   return best ? {
     arrival: best.arrival,
     estimated: dep.estimated || best.estimated,
-    path: `трамвай ${dep.route} в ${mskTime(dep.at)} → Ул. Шаврова в ${mskTime(off)} → ${best.path}`,
+    bus: best.bus,
+    path: `трамвай ${dep.route} в ${mskTime(dep.at)} → ул. Шаврова → ${best.path}`,
   } : null;
 }
 
@@ -316,70 +316,45 @@ async function loadStopReport(ctx: Ctx, stop: Stop, mode: ForecastMode): Promise
   return { stop, vehicles: snapshot?.v ?? null, snapshotAt: snapshot?.t, lastByRoute };
 }
 
-function scheduleLines(atStop: number[], interval: number | null, now: number) {
-  if (!atStop.length) return ["<b>Расписание</b> · нет данных"];
-  const next = atStop.filter((at) => at >= now).slice(0, 3);
-  const previous = atStop.filter((at) => at < now).at(-1);
-  const upcoming = next.length
-    ? [arrivalTime(next[0], now), ...next.slice(1).map(mskTime)].join(", ")
-    : "больше рейсов сегодня нет";
-  return [
-    `<b>Расписание</b> · ${upcoming}${interval ? ` · каждые ~${interval} мин` : ""}`,
-    ...(previous === undefined ? [] : [`Предыдущий по расписанию · ${pastTime(previous, now)}`]),
-  ];
+interface RouteOption {
+  stop: Stop;
+  route: string;
+  at?: number; // ближайший рейс, на который успеваешь
+  estimated: boolean;
+  plan: HomePlan | null;
 }
 
-function describeRoute(
-  report: StopReport, route: string, gps: GpsReport | null, transfer: Vehicle[] | null,
-  now: number, mode: ForecastMode,
-) {
+function routeOption(
+  report: StopReport, route: string, gps: GpsReport | null, transfer: Vehicle[] | null, now: number,
+): RouteOption {
   const { stop, vehicles, snapshotAt, lastByRoute } = report;
   const website = vehicles?.filter((v) => v.route === route && v.at >= now) ?? [];
   const corrections = isMetroTram(stop) ? gps?.metroTrams.get(route) : undefined;
   const nearby = [...(corrections?.values() ?? [])]
     .filter((v): v is Vehicle => v !== null).sort((a, b) => a.at - b.at);
 
-  const listed = website.slice(0, 3).map((v) =>
-    arrivalTime(v.at, now) + (corrections?.has(v.vehicle) ? " [уточнён по GPS]" : ""),
-  );
-  const siteLabel = snapshotAt === undefined ? "Сайт транспорта" : `Сайт транспорта · снимок на ${mskTime(snapshotAt)}`;
-  const siteStatus = vehicles ? "живого прогноза по маршруту нет"
-    : mode === "quick" ? "проверяю…" : "временно недоступен";
-  const lines = [
-    `<b>${escapeHtml(KIND_NAME[stop.kind] ?? stop.kind)} ${escapeHtml(route)}</b>`,
-    `<b>${siteLabel}</b> · ${listed.length ? listed.join(", ") : siteStatus}`,
-  ];
-
-  const count = gps?.counts.get(gpsRouteKey(stop.kind, route));
-  const gpsStatus = count ? `${count} на маршруте`
-    : gps ? "свежих отметок нет" : mode === "quick" ? "проверяю…" : "координаты недоступны";
-  const gpsAtStop = nearby.length ? " · у остановки ≈ " + nearby.slice(0, 2).map((v) => mskTime(v.at)).join(", ") : "";
-  const passed = corrections && [...corrections.values()].some((v) => v === null) ? " · вагон уже за остановкой" : "";
-  lines.push(`<b>GPS</b> · ${gpsStatus}${gpsAtStop}${passed}`);
-
-  const interval = scheduledInterval(stop, route, now);
-  const scheduled = scheduledToday(stop, route, now);
-  lines.push(...scheduleLines(scheduled, interval, now));
-  const last = lastByRoute.get(route);
-  lines.push(`<b>Последнее отмеченное прибытие</b> · ${last === undefined ? "нет записи за 3 ч" : pastTime(last, now)}`);
-
   const readyAt = now + stop.walk_min * 60;
   const usable = [...website.filter((v) => !corrections?.has(v.vehicle)), ...nearby]
     .filter((v) => v.at >= readyAt).sort((a, b) => a.at - b.at)[0];
-  const estimated = usable ? null : estimate(last, interval, readyAt, scheduled.find((at) => at >= readyAt));
-  if (estimated?.byInterval) {
-    lines.push(`Оценка по интервалу · ≈ ${arrivalTime(estimated.at, now)}`);
-  }
-  const at = usable?.at ?? estimated?.at;
-  const plan = at === undefined ? null : homePlan(stop, {
-    route, at, estimated: !usable || !!usable.gps || snapshotAt !== undefined,
-  }, transfer);
-  if (plan) {
-    lines.push(`${escapeHtml(plan.path)} → дома ${plan.estimated ? "≈ " : ""}в ${mskTime(plan.arrival)}`);
-  } else if (at !== undefined && isMetroTram(stop) && ["47", "55"].includes(route)) {
-    lines.push("Подходящего автобуса после трамвая не нашёл.");
-  }
-  return { text: lines.join("\n"), plan };
+  const scheduled = scheduledToday(stop, route, now).find((at) => at >= readyAt);
+  const guess = usable ? null : estimate(lastByRoute.get(route), scheduledInterval(stop, route, now), readyAt, scheduled);
+  const at = usable?.at ?? guess?.at;
+  const estimated = !usable || !!usable.gps || snapshotAt !== undefined;
+  const plan = at === undefined ? null : homePlan(stop, { route, at, estimated }, transfer);
+  return { stop, route, at, estimated, plan };
+}
+
+/** Одна строка на маршрут: когда подойдёт и когда будешь дома. */
+function optionLine(o: RouteOption, now: number) {
+  const name = `${KIND_ICON[o.stop.kind] ?? ""} ${KIND_NAME[o.stop.kind] ?? o.stop.kind} ${escapeHtml(o.route)}`;
+  const where = o.stop.walk_min ? ` · ${escapeHtml(o.stop.name)}, идти ${o.stop.walk_min} мин` : "";
+  if (o.at === undefined) return `${name}${where} — рейсов сегодня нет`;
+  const dep = `${o.estimated ? "≈" : ""}${mskTime(o.at)} (${inMin(o.at, now)})`;
+  const tram = isMetroTram(o.stop) && ["47", "55"].includes(o.route);
+  const home = o.plan
+    ? `${tram ? ` + ${KIND_ICON.bus} ${o.plan.bus}` : ""} → дома ${o.plan.estimated ? "≈" : ""}${mskTime(o.plan.arrival)}`
+    : tram ? " → автобуса после трамвая нет" : "";
+  return `${name} в ${dep}${where}${home}`;
 }
 
 /** Быстрый ответ использует расписание и снимки cron. После него загружаются сайт и GPS. */
@@ -411,35 +386,34 @@ export async function compareOptions(ctx: Ctx, mode: ForecastMode = "live"): Pro
   }
 
   const transfer = reports.find(({ stop }) => isTransfer(stop))?.vehicles ?? null;
-  const plans: HomePlan[] = [];
-  const sections = new Map<string, string[]>();
+  const options: RouteOption[] = [];
+  const notes: string[] = [];
   for (const report of reports) {
     const { stop } = report;
-    const atMetro = !stop.walk_min && (stop.orgp_id === METRO_BUS_STOP || isMetroTram(stop));
-    const title = atMetro ? "У метро «Комендантский проспект»"
-      : isTransfer(stop) ? `Пересадка · ${stop.name}` : stop.name;
-    const walk = stop.walk_min ? ` (идти ${stop.walk_min} мин)` : "";
-    const head = `📍 <b>${escapeHtml(title)}</b>${walk}`;
-    const key = atMetro ? "metro" : String(stop.id);
-    const section = sections.get(key) ?? [head];
-    sections.set(key, section);
+    if (isTransfer(stop)) continue; // пересадка видна внутри вариантов с трамваем
     if (!stop.orgp_id) {
-      section.push("Не задан номер остановки для прогноза.");
+      notes.push(`«${escapeHtml(stop.name)}»: не задан номер остановки для прогноза.`);
       continue;
     }
-    for (const route of stop.routes.split(",")) {
-      const { text, plan } = describeRoute(report, route, gps, transfer, now, mode);
-      section.push(text);
-      if (plan) plans.push(plan);
-    }
+    for (const route of stop.routes.split(",")) options.push(routeOption(report, route, gps, transfer, now));
   }
-  const blocks = [...sections.values()].map((section) => section.join("\n\n"));
 
-  const best = plans.sort(byArrival)[0];
-  const verdict = best
-    ? `<b>Быстрее всего домой ${best.estimated ? "≈ " : ""}в ${mskTime(best.arrival)}</b>\n${escapeHtml(best.path)}.`
+  const arrival = (o: RouteOption) => o.plan?.arrival ?? Infinity;
+  options.sort((a, b) => arrival(a) - arrival(b) || Number(a.estimated) - Number(b.estimated));
+  const best = options[0]?.plan ? options[0] : null;
+
+  const verdict = best?.plan
+    ? `🏁 <b>Дома в ${best.plan.estimated ? "≈" : ""}${mskTime(best.plan.arrival)}</b>\n` +
+      escapeHtml(capitalize(best.plan.path)
+        .replace(`в ${mskTime(best.at!)}`, `в ${mskTime(best.at!)} (${inMin(best.at!, now)})`))
     : "Сейчас не удалось рассчитать время прибытия домой.";
-  const updated = mode === "live" ? "Данные проверены" : "Предварительный расчёт";
-  const notes = `${updated} в ${mskTime(now)} МСК. GPS на маршруте — оба направления. История прибытия — по прошлым прогнозам.`;
-  return `${verdict}\n\n${blocks.join("\n\n")}\n\n<i>${notes}</i>`;
+  const others = options.filter((o) => o !== best).map((o) => optionLine(o, now));
+
+  const siteDown = mode === "live" && reports.some((r) => r.stop.orgp_id && !r.vehicles);
+  if (mode === "quick") notes.push("Загружаю живой прогноз…");
+  else notes.push(`Обновлено в ${mskTime(now)}${siteDown ? " · сайт транспорта не ответил, часть времени по расписанию" : ""}`);
+  if (options.some((o) => o.estimated || o.plan?.estimated)) notes.push("≈ — примерно, по расписанию");
+
+  const list = others.length ? `\n\n<b>Другие варианты</b>\n${others.join("\n")}` : "";
+  return `${verdict}${list}\n\n<i>${notes.join("\n")}</i>`;
 }

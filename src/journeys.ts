@@ -64,7 +64,6 @@ export const TO_UNI = {
   ] as Journey[],
 };
 
-const KIND: Record<StopKind, string> = { bus: "автобус", tram: "трамвай", trolley: "троллейбус" };
 
 interface Departure {
   route: string;
@@ -143,17 +142,23 @@ function bestPlan(journey: Journey, live: Map<number, Vehicle[] | null>, now: nu
 
 const mins = (at: number) => Math.max(0, Math.round((at - nowSec()) / 60));
 const leaveIn = (at: number) => (mins(at) === 0 ? "сейчас" : `через ${mins(at)} мин`);
+const ICON: Record<StopKind, string> = { bus: "🚌", tram: "🚋", trolley: "🚎" };
 
+/** Подробный путь для лучшего варианта. */
 function describe(plan: Plan) {
-  const parts = plan.steps.map((s, i) => {
-    const dep = `${s.dep.estimated ? "≈ " : ""}${s.dep.route} в ${mskTime(s.dep.at)}`;
-    const kind = i === 0 ? "" : `${KIND[s.leg.kind]} `;
+  const parts = plan.steps.map((s) => {
+    const dep = `${ICON[s.leg.kind]} ${s.dep.route} в ${s.dep.estimated ? "≈" : ""}${mskTime(s.dep.at)}`;
     const walk = s.leg.walkAfter ? `, ${s.leg.walkAfter} мин пешком` : "";
-    const off = i < plan.steps.length - 1 || walk ? ` → ${s.leg.alight} в ${mskTime(s.off)}${walk}` : "";
-    return `${kind}${dep}${off}`;
+    return `${dep} → ${s.leg.alight}${walk}`;
   });
-  const leave = `выйти в ${mskTime(plan.leave)} (${leaveIn(plan.leave)}), ${plan.journey.walkFrom} мин пешком`;
-  return `${leave} → ${parts.join(" → ")} → у метро в ${mskTime(plan.arrival)}`;
+  return `${plan.journey.walkFrom} мин до «${plan.steps[0].leg.stopName}» → ${parts.join(" → ")}`;
+}
+
+/** Короткая строка для остальных вариантов. */
+function brief(j: Journey, plan: Plan | null) {
+  if (!plan) return `${escapeHtml(j.title)} — рейсов уже нет`;
+  const mark = plan.estimated ? "≈" : "";
+  return `${escapeHtml(j.title)}: выйти ${mark}${mskTime(plan.leave)} → у метро ${mark}${mskTime(plan.arrival)}`;
 }
 
 /** Текст «В вуз». mode = "quick" — без запросов к сайту транспорта, только расписание. */
@@ -171,6 +176,7 @@ export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live") {
   }
   const live = new Map<number, Vehicle[] | null>();
   const notes: string[] = [];
+  let siteDown = false;
   await Promise.all([...stopRoutes].map(async ([stop, e]) => {
     if (mode === "quick" || !ctx.env.RELAY_URL) {
       live.set(stop, null);
@@ -180,7 +186,8 @@ export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live") {
       live.set(stop, await fetchForecast(ctx.env, asStop(stop, e.kind, [...e.routes])));
     } catch (err) {
       live.set(stop, null);
-      notes.push(`«${e.name}»: сайт транспорта не ответил (${escapeHtml((err as Error).message)}), время по расписанию.`);
+      console.warn("Прогноз «В вуз»", e.name, err);
+      siteDown = true;
     }
   }));
 
@@ -191,17 +198,22 @@ export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live") {
     .sort((a, b) => a.arrival - b.arrival || Number(a.estimated) - Number(b.estimated))[0];
 
   const verdict = best
-    ? `<b>Быстрее всего${best.estimated ? " (оценка)" : ""}: ${escapeHtml(best.journey.title.toLowerCase())}, ` +
-      `выйти в ${mskTime(best.leave)} (${leaveIn(best.leave)}), у метро в ${mskTime(best.arrival)}.</b>`
+    ? `🚪 <b>Выходи в ${best.estimated ? "≈" : ""}${mskTime(best.leave)} (${leaveIn(best.leave)})</b>\n` +
+      `${escapeHtml(best.journey.title)} · у метро в ${mskTime(best.arrival)}\n` +
+      `${escapeHtml(describe(best))}`
     : "Не нашёл ни одного варианта — транспорт, похоже, уже не ходит.";
-  const blocks = plans.map(({ j, plan }) =>
-    `<b>${escapeHtml(j.title)}</b>\n${plan ? escapeHtml(describe(plan)) : "сегодня рейсов уже нет"}`,
-  );
-  if (mode === "quick") notes.push("Это расписание, загружаю живой прогноз…");
-  return `${verdict}\n\n${blocks.join("\n\n")}${notes.length ? `\n\n<i>${notes.join("\n")}</i>` : ""}`;
+  const others = plans.filter(({ plan }) => plan !== best).map(({ j, plan }) => brief(j, plan));
+  if (mode === "quick") notes.push("Загружаю живой прогноз…");
+  if (siteDown) notes.push("Сайт транспорта не ответил — часть времени по расписанию");
+  if (plans.some((p) => p.plan?.estimated)) notes.push("≈ — примерно, по расписанию");
+  const list = others.length ? `\n\n<b>Другие варианты</b>\n${others.join("\n")}` : "";
+  return `${verdict}${list}${notes.length ? `\n\n<i>${notes.join("\n")}</i>` : ""}`;
 }
 
 // ---------------- Экран «В вуз» ----------------
+
+/** Строка про пары и напоминание; зависит от того, включена ли подписка. */
+export type PlanLine = (subscribed: boolean) => string;
 
 export const uniRefreshKb: InlineKeyboard = {
   inline_keyboard: [[{ text: "Обновить прогноз", callback_data: "uni:refresh" }]],
@@ -219,32 +231,31 @@ function uniKb(subscribed: boolean): InlineKeyboard {
   };
 }
 
-async function screen(ctx: Ctx, chatId: number, mode: "live" | "quick", planLine: string, leadMin: number) {
+async function screen(ctx: Ctx, chatId: number, mode: "live" | "quick", planLine: PlanLine) {
   const subscribed = await ctx.store.isUniSub(chatId);
   const body = await uniText(ctx, mode);
-  const auto = `Сообщение за ${leadMin} мин до первой пары: <b>${subscribed ? "включено" : "выключено"}</b>.`;
   return {
-    text: `<b>В вуз: до ${TO_UNI.goal}</b>\n\n${body}\n\n${planLine}\n${auto}`,
+    text: `<b>🎓 В вуз — до ${TO_UNI.goal}</b>\n\n${body}\n\n${planLine(subscribed)}`,
     kb: uniKb(subscribed),
   };
 }
 
 /** Сначала расписание (мгновенно), потом то же сообщение — с живым прогнозом. */
-export async function showUni(ctx: Ctx, chatId: number, planLine: string, leadMin: number) {
-  const quick = await screen(ctx, chatId, "quick", planLine, leadMin);
+export async function showUni(ctx: Ctx, chatId: number, planLine: PlanLine) {
+  const quick = await screen(ctx, chatId, "quick", planLine);
   const sent = await ctx.tg.send(chatId, quick.text, quick.kb);
-  const full = await screen(ctx, chatId, "live", planLine, leadMin);
+  const full = await screen(ctx, chatId, "live", planLine);
   if (full.text !== quick.text) await ctx.tg.edit(chatId, sent.message_id, full.text, full.kb);
 }
 
 export async function onUniCallback(
-  ctx: Ctx, data: string, chatId: number, messageId: number, cbId: string, planLine: string, leadMin: number,
+  ctx: Ctx, data: string, chatId: number, messageId: number, cbId: string, planLine: PlanLine,
 ) {
   if (data === "uni:on") await ctx.store.setUniSub(chatId, true);
   if (data === "uni:off") await ctx.store.setUniSub(chatId, false);
   await ctx.tg.answer(cbId, data === "uni:on" ? "Буду присылать" : data === "uni:off" ? "Не буду присылать" : "Обновляю прогноз…");
-  const quick = await screen(ctx, chatId, "quick", planLine, leadMin);
+  const quick = await screen(ctx, chatId, "quick", planLine);
   await ctx.tg.edit(chatId, messageId, quick.text, quick.kb);
-  const full = await screen(ctx, chatId, "live", planLine, leadMin);
+  const full = await screen(ctx, chatId, "live", planLine);
   if (full.text !== quick.text) await ctx.tg.edit(chatId, messageId, full.text, full.kb);
 }
