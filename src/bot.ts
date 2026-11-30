@@ -5,7 +5,7 @@ import { BTN, mainMenu } from "./keyboards";
 import { Telegram, escapeHtml, type CallbackQuery, type Message, type Update } from "./telegram";
 import { DENIED, HELP, UNKNOWN, WELCOME } from "./texts";
 import { parseCommand } from "./utils";
-import { homeTemperature } from "./weather";
+import { homeWeather } from "./weather";
 
 export const parseIds = (s: string | null | undefined) =>
   (s ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)).map(Number);
@@ -102,7 +102,9 @@ async function onMessage(ctx: Ctx, msg: Message) {
     case BTN.home: return showHome(ctx, chatId);
     case BTN.uni: return showUniScreen(ctx, chatId);
     case BTN.schedule: return showSchedule(ctx, chatId);
-    case BTN.temperature: return void (await ctx.tg.send(chatId, await homeTemperature(), mainMenu));
+    case BTN.weather:
+    case "Температура": // кнопка из старой клавиатуры
+      return void (await ctx.tg.send(chatId, await homeWeather(), mainMenu));
     case BTN.help: return void (await ctx.tg.send(chatId, HELP, mainMenu));
   }
 
@@ -122,8 +124,9 @@ async function onMessage(ctx: Ctx, msg: Message) {
       return showUniScreen(ctx, chatId);
     case "schedule":
       return showSchedule(ctx, chatId, args === "завтра" || args === "tomorrow" ? 1 : 0);
+    case "weather":
     case "temperature":
-      return void (await ctx.tg.send(chatId, await homeTemperature(), mainMenu));
+      return void (await ctx.tg.send(chatId, await homeWeather(), mainMenu));
     case "help":
       return void (await ctx.tg.send(chatId, HELP, mainMenu));
     case "id":
