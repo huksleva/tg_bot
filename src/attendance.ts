@@ -1,22 +1,25 @@
 import type { Ctx } from "./bot";
 import { COMMUTE } from "./commute";
 import { fetchLessons, humanDate, mskDate, mskHour } from "./schedule";
-import { accessToken, columnLetter, readRange, writeCell } from "./sheets";
+import { accessToken, columnLetter, readRange, setNote, writeRange } from "./sheets";
 import { escapeHtml, type InlineKeyboard } from "./telegram";
 
 /**
  * Посещаемость. Кнопка «Присутствую» под «В вуз» → список сегодняшних пар:
  * нажатие ставит или снимает галочку у пары, доля отмеченных сразу пишется в таблицу.
- * Если в день с парами отметки нет, в 23:00 записывается 0. Бот сам ничего не присылает.
+ * Кнопкой «Причина пропуска» можно написать причину. Если в день с парами отметки нет,
+ * в 23:00 записывается 0. Бот сам ничего не присылает.
  *
- * Таблица — Google Таблица (ATTENDANCE_SHEET_ID), листы по месяцам («Декабрь»),
- * в строке 1 даты, в строке 2 доля посещённых пар: 1, 0 или «=3/4».
+ * Таблица — Google Таблица (ATTENDANCE_SHEET_ID), листы по месяцам («Декабрь»):
+ * строка 1 — даты, строка 2 — доля посещённых пар (1, 0 или «=3/4») с заметкой,
+ * на каких парах был (✅) и не был (❌), строка 3 — причина пропуска или «-».
  */
 
 interface Mark {
   attended: number;
   total: number;
   picked?: number[]; // номера отмеченных пар в списке дня
+  reason?: string; // причина пропуска; нет — в таблице «-»
   source: "button" | "auto";
   synced: boolean;
   error?: string;
@@ -32,6 +35,8 @@ const markKey = (date: string) => `att:${date}`;
 const lessonsKey = (date: string) => `att:lessons:${date}`;
 const closedKey = (date: string) => `att:closed:${date}`;
 const PENDING = "att:pending";
+/** Состояние диалога, пока бот ждёт причину пропуска: att:reason:<дата>:<id сообщения>. */
+export const REASON_STATE = "att:reason:";
 const today = () => mskDate(Math.floor(Date.now() / 1000));
 
 const configured = (ctx: Ctx) => !!(ctx.env.GOOGLE_SA_JSON && ctx.env.ATTENDANCE_SHEET_ID);
@@ -88,26 +93,34 @@ export function isDateHeader(cell: unknown, date: string) {
   return s.slice(0, 10) === date;
 }
 
+/** Заметка к ячейке: какие пары были, а какие нет. */
+export function lessonsNote(lessons: DayLesson[], picked: number[] = []) {
+  return lessons.map((l, i) => `${picked.includes(i) ? "✅" : "❌"} ${l.start} ${l.name}`).join("\n");
+}
+
 /**
- * Записывает отметку в таблицу. onlyIfEmpty — для автоматического нуля:
- * не трогать ячейку, которую уже заполнили руками.
+ * Записывает отметку в таблицу: долю, причину и заметку с парами. onlyIfEmpty — для
+ * автоматического нуля: не трогать день, который уже заполнили руками.
  */
-async function writeToSheet(ctx: Ctx, date: string, mark: Mark, onlyIfEmpty: boolean) {
+async function writeToSheet(ctx: Ctx, date: string, mark: Mark, lessons: DayLesson[], onlyIfEmpty: boolean) {
   const token = await accessToken(ctx.env.GOOGLE_SA_JSON!);
+  const id = ctx.env.ATTENDANCE_SHEET_ID!;
   const sheet = MONTHS[Number(date.slice(5, 7)) - 1];
-  const rows = await readRange(token, ctx.env.ATTENDANCE_SHEET_ID!, `'${sheet}'!1:2`);
+  const rows = await readRange(token, id, `'${sheet}'!1:2`);
   const column = (rows[0] ?? []).findIndex((cell) => isDateHeader(cell, date));
   if (column === -1) throw new Error(`в листе «${sheet}» нет столбца с датой ${humanDate(date)}`);
   const current = rows[1]?.[column];
   if (onlyIfEmpty && current !== undefined && current !== "") return;
-  await writeCell(token, ctx.env.ATTENDANCE_SHEET_ID!, `'${sheet}'!${columnLetter(column)}2`,
-    cellValue(mark.attended, mark.total));
+  const col = columnLetter(column);
+  const reason = mark.attended >= mark.total ? "-" : mark.reason?.trim() || "-";
+  await writeRange(token, id, `'${sheet}'!${col}2:${col}3`, [[cellValue(mark.attended, mark.total)], [reason]]);
+  await setNote(token, id, sheet, 1, column, lessonsNote(lessons, mark.picked));
 }
 
-async function sync(ctx: Ctx, date: string, mark: Mark): Promise<Mark> {
+async function sync(ctx: Ctx, date: string, mark: Mark, lessons: DayLesson[]): Promise<Mark> {
   if (!configured(ctx)) return mark;
   try {
-    await writeToSheet(ctx, date, mark, mark.source === "auto");
+    await writeToSheet(ctx, date, mark, lessons, mark.source === "auto");
     return { ...mark, synced: true, error: undefined };
   } catch (e) {
     console.error("Посещаемость: запись в таблицу", date, e);
@@ -121,12 +134,13 @@ const shorten = (s: string, max = 30) => (s.length > max ? `${s.slice(0, max - 1
 
 /** По кнопке на пару: ✅ — иду, ▫️ — нет. Нажатие переключает. */
 function lessonsKb(date: string, lessons: DayLesson[], picked: Set<number>): InlineKeyboard {
-  return {
-    inline_keyboard: lessons.map((l, i) => [{
-      text: `${picked.has(i) ? "✅" : "▫️"} ${l.start} ${shorten(l.name, 28)}${l.type ? ` · ${l.type}` : ""}`,
-      callback_data: `att:t:${date}:${i}`,
-    }]),
-  };
+  const rows = lessons.map((l, i) => [{
+    text: `${picked.has(i) ? "✅" : "▫️"} ${l.start} ${shorten(l.name, 28)}${l.type ? ` · ${l.type}` : ""}`,
+    callback_data: `att:t:${date}:${i}`,
+  }]);
+  // Причина нужна, только если пропущена хоть одна пара
+  if (picked.size < lessons.length) rows.push([{ text: "✏️ Причина пропуска", callback_data: `att:r:${date}` }]);
+  return { inline_keyboard: rows };
 }
 
 function statusLine(ctx: Ctx, mark: Mark | null) {
@@ -142,11 +156,14 @@ function screenText(ctx: Ctx, date: string, lessons: DayLesson[], mark: Mark | n
   const summary = mark
     ? `Отмечено: <b>${n} из ${total}</b> пар (${Math.round((n / total) * 100)}%).`
     : "Отметь пары, на которые идёшь.";
-  return `<b>📝 Посещаемость, ${humanDate(date)}</b>\n${summary}${statusLine(ctx, mark)}`;
+  const reason = mark?.reason && n < total ? `\nПричина пропуска: ${escapeHtml(mark.reason)}` : "";
+  return `<b>📝 Посещаемость, ${humanDate(date)}</b>\n${summary}${reason}${statusLine(ctx, mark)}`;
 }
 
 /** Нажатия кнопок «att:…». */
-export async function onAttendanceCallback(ctx: Ctx, data: string, chatId: number, messageId: number, cbId: string) {
+export async function onAttendanceCallback(
+  ctx: Ctx, data: string, chatId: number, userId: number, messageId: number, cbId: string,
+) {
   const [, action, date = today(), index] = data.split(":");
   let lessons: DayLesson[];
   try {
@@ -165,8 +182,20 @@ export async function onAttendanceCallback(ctx: Ctx, data: string, chatId: numbe
     else picked.add(i);
     await ctx.tg.answer(cbId, `${picked.has(i) ? "✅" : "Снято"}: ${shorten(lessons[i].name, 40)}`);
     const list = [...picked].sort((a, b) => a - b);
-    mark = await sync(ctx, date, { attended: list.length, total: lessons.length, picked: list, source: "button", synced: false });
+    mark = await sync(ctx, date, {
+      attended: list.length, total: lessons.length, picked: list, reason: mark?.reason, source: "button", synced: false,
+    }, lessons);
     await saveMark(ctx, date, mark);
+  } else if (action === "r") {
+    await ctx.store.setState(userId, `${REASON_STATE}${date}:${messageId}`);
+    await ctx.tg.answer(cbId);
+    return void (await ctx.tg.send(chatId,
+      `Напиши причину пропуска за ${humanDate(date)} одним сообщением.\n<i>Отправь «-», если причины нет.</i>`,
+      { inline_keyboard: [[{ text: "Отмена", callback_data: `att:rc:${date}` }]] }));
+  } else if (action === "rc") {
+    await ctx.store.setState(userId, null);
+    await ctx.tg.answer(cbId, "Отменено");
+    return void (await ctx.tg.edit(chatId, messageId, "Причину не записал."));
   } else {
     await ctx.tg.answer(cbId);
   }
@@ -176,6 +205,36 @@ export async function onAttendanceCallback(ctx: Ctx, data: string, chatId: numbe
   // «Присутствую» под «В вуз» — новое сообщение, остальные кнопки меняют то же самое
   if (action === "ask") await ctx.tg.send(chatId, text, kb);
   else await ctx.tg.edit(chatId, messageId, text, kb);
+}
+
+/**
+ * Текст после «Причина пропуска» (state — из REASON_STATE). «-» — причины нет.
+ * Обновляет сообщение с парами и таблицу.
+ */
+export async function onAttendanceReason(ctx: Ctx, state: string, text: string, chatId: number, userId: number) {
+  await ctx.store.setState(userId, null);
+  const [date, messageId] = state.slice(REASON_STATE.length).split(":");
+  let lessons: DayLesson[];
+  try {
+    lessons = await dayLessons(ctx, date);
+  } catch {
+    return void (await ctx.tg.send(chatId, "Сайт расписания не ответил — причину не записал, попробуй позже."));
+  }
+  if (!lessons.length) return;
+  const reason = text.trim() === "-" ? undefined : text.trim().slice(0, 200);
+  const prev = await loadMark(ctx, date);
+  // Причина без отметок — значит, не был ни на одной паре
+  const mark = await sync(ctx, date, {
+    attended: prev?.attended ?? 0, total: lessons.length, picked: prev?.picked ?? [], reason,
+    source: "button", synced: false,
+  }, lessons);
+  await saveMark(ctx, date, mark);
+  await ctx.tg.send(chatId, reason ? `Записал причину: ${escapeHtml(reason)}` : "Причину не указал — в таблице будет «-».");
+  const id = Number(messageId);
+  if (id) {
+    await ctx.tg.edit(chatId, id, screenText(ctx, date, lessons, mark), lessonsKb(date, lessons, new Set(mark.picked ?? [])))
+      .catch(() => undefined); // старое сообщение могли удалить
+  }
 }
 
 // ---------------- Cron ----------------
@@ -201,6 +260,6 @@ export async function runAttendance(ctx: Ctx) {
   for (const day of pending) {
     const mark = await loadMark(ctx, day);
     if (!mark) continue;
-    await saveMark(ctx, day, await sync(ctx, day, mark));
+    await saveMark(ctx, day, await sync(ctx, day, mark, await dayLessons(ctx, day)));
   }
 }

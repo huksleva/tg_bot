@@ -82,11 +82,45 @@ export async function readRange(token: string, sheetId: string, range: string) {
   return data.values ?? [];
 }
 
-/** Записывает значение как будто его ввели руками: «=3/4» станет формулой. */
-export async function writeCell(token: string, sheetId: string, range: string, value: string | number) {
+/** Записывает значения как будто их ввели руками: «=3/4» станет формулой. */
+export async function writeRange(token: string, sheetId: string, range: string, values: (string | number)[][]) {
   await sheetsCall(token, sheetId, `/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, {
     method: "PUT",
-    body: JSON.stringify({ range, values: [[value]] }),
+    body: JSON.stringify({ range, values }),
+  });
+}
+
+const tabIds = new Map<string, Map<string, number>>();
+
+/** Числовой id листа по названию (нужен для batchUpdate). */
+async function tabId(token: string, sheetId: string, title: string) {
+  let tabs = tabIds.get(sheetId);
+  if (!tabs?.has(title)) {
+    const data = (await sheetsCall(token, sheetId, "?fields=sheets.properties(sheetId,title)")) as unknown as {
+      sheets?: { properties: { sheetId: number; title: string } }[];
+    };
+    tabs = new Map((data.sheets ?? []).map((s) => [s.properties.title, s.properties.sheetId]));
+    tabIds.set(sheetId, tabs);
+  }
+  const id = tabs.get(title);
+  if (id === undefined) throw new Error(`нет листа «${title}»`);
+  return id;
+}
+
+/** Заметка к ячейке (видна при наведении). row и column — с нуля. */
+export async function setNote(token: string, sheetId: string, tab: string, row: number, column: number, note: string) {
+  const id = await tabId(token, sheetId, tab);
+  await sheetsCall(token, sheetId, ":batchUpdate", {
+    method: "POST",
+    body: JSON.stringify({
+      requests: [{
+        updateCells: {
+          start: { sheetId: id, rowIndex: row, columnIndex: column },
+          rows: [{ values: [{ note }] }],
+          fields: "note",
+        },
+      }],
+    }),
   });
 }
 

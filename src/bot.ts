@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import { Store } from "./db";
 import { onHomeCallback, onScheduleCallback, onUniScreenCallback, showHome, showSchedule, showUniScreen } from "./commute";
-import { onAttendanceCallback } from "./attendance";
+import { onAttendanceCallback, onAttendanceReason, REASON_STATE } from "./attendance";
 import { BTN, mainMenu } from "./keyboards";
 import { Telegram, escapeHtml, type CallbackQuery, type Message, type Update } from "./telegram";
 import { DENIED, HELP, UNKNOWN, WELCOME } from "./texts";
@@ -95,8 +95,14 @@ async function onMessage(ctx: Ctx, msg: Message) {
   // Знаки перед словом отбрасываем, чтобы работали и старые кнопки со смайликами
   const menuText = text.replace(/^[^\p{L}]+/u, "");
 
-  // Пошагового ввода в боте больше нет — незаконченный ввод от старых версий просто сбрасываем
-  if (await ctx.store.getState(userId)) await ctx.store.setState(userId, null);
+  // Ждём причину пропуска — любой текст, кроме кнопок меню и команд, и есть причина.
+  // Другое состояние (от старых версий) просто сбрасываем.
+  const state = await ctx.store.getState(userId);
+  const isMenu = (Object.values(BTN) as string[]).includes(menuText) || menuText === "Температура";
+  if (state?.startsWith(REASON_STATE) && !command && !isMenu) {
+    return onAttendanceReason(ctx, state, text, chatId, userId);
+  }
+  if (state) await ctx.store.setState(userId, null);
 
   // Кнопки главного меню
   switch (menuText) {
@@ -154,7 +160,7 @@ async function onCallback(ctx: Ctx, cb: CallbackQuery) {
     return onUniScreenCallback(ctx, data, chatId, msg.message_id, cb.id);
   }
   if (msg && data.startsWith("att:")) {
-    return onAttendanceCallback(ctx, data, chatId, msg.message_id, cb.id);
+    return onAttendanceCallback(ctx, data, chatId, cb.from.id, msg.message_id, cb.id);
   }
   if (msg && data.startsWith("home:")) {
     return onHomeCallback(ctx, data, chatId, msg.message_id, cb.id);
