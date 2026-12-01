@@ -1,5 +1,5 @@
 /**
- * Погода у дома по данным Open-Meteo и подсказка, что надеть.
+ * Погода у дома по данным Open-Meteo.
  * Координаты — точка погодной сетки рядом с домом.
  */
 const forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=60.03&longitude=30.21" +
@@ -96,26 +96,7 @@ function precipWindow(h: Forecast["hourly"], n: number, nowCode: number) {
   return { text: `${icon} ${what[0].toUpperCase()}${what.slice(1)}${from}${to}${chance ? `, вероятность до ${chance}%` : ""}`, kinds };
 }
 
-/** Что надеть: по самой низкой «ощущаемой» температуре за время вне дома. */
-function clothes(feelsMin: number, precip: Set<Precip> | null, gusts: number, uv: number, tempMin: number, tempMax: number) {
-  const base =
-    feelsMin <= -20 ? "пуховик, термобельё, тёплая шапка, шарф и варежки"
-    : feelsMin <= -10 ? "зимняя куртка или пуховик, шапка, шарф и перчатки"
-    : feelsMin <= 0 ? "тёплая куртка, шапка и перчатки"
-    : feelsMin <= 8 ? "демисезонная куртка, лёгкая шапка"
-    : feelsMin <= 15 ? "лёгкая куртка или ветровка"
-    : feelsMin <= 22 ? "кофта или толстовка — можно без куртки"
-    : "лёгкая одежда, футболка";
-  const extra: string[] = [];
-  if (precip?.has("rain") || precip?.has("ice")) extra.push(tempMax > 0 ? "зонт и непромокаемая обувь" : "непромокаемая обувь");
-  else if (precip?.has("snow")) extra.push("капюшон и непромокаемая обувь");
-  if (precip && tempMin <= 1 && tempMax >= -3) extra.push("обувь с нескользящей подошвой — может быть скользко");
-  if (gusts >= 12) extra.push("ветрозащитная одежда — сильные порывы");
-  if (uv >= 3) extra.push("солнцезащитный крем и очки");
-  return [base, ...extra];
-}
-
-/** Погода у дома: сейчас, на ближайшие часы и что надеть. */
+/** Погода у дома: сейчас и на ближайшие часы. */
 export async function homeWeather(): Promise<string> {
   try {
     const response = await fetch(forecastUrl, { signal: AbortSignal.timeout(5000) });
@@ -131,7 +112,6 @@ export async function homeWeather(): Promise<string> {
     const tempMin = Math.min(...temps);
     const tempMax = Math.max(...temps);
     const feelsMin = Math.min(...feels);
-    const gusts = Math.max(c.wind_gusts_10m, ...h.wind_gusts_10m.slice(0, n));
     const uv = data.daily?.uv_index_max?.[0] ?? 0;
     const precip = precipWindow(h, n, c.weather_code);
     const now = describeCode(c.weather_code);
@@ -147,9 +127,6 @@ export async function homeWeather(): Promise<string> {
       (num(tempMin) === num(tempMax) ? `Около ${deg(tempMin)}` : `От ${num(tempMin)} до ${deg(tempMax)}`) +
         `, ощущается до ${deg(feelsMin)}`,
       precip ? precip.text : "Без осадков",
-      "",
-      `<b>👕 Что надеть</b>`,
-      ...clothes(feelsMin, precip?.kinds ?? null, gusts, uv, tempMin, tempMax).map((s) => `• ${s[0].toUpperCase()}${s.slice(1)}`),
       "",
       `<i>Open-Meteo · ${hour(c.time)}</i>`,
     ];
