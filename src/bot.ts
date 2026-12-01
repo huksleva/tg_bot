@@ -1,7 +1,7 @@
 import type { Env } from "./env";
 import { Store } from "./db";
 import { onHomeCallback, onScheduleCallback, onUniScreenCallback, showHome, showSchedule, showUniScreen } from "./commute";
-import { onAttendanceCallback, onAttendanceReason, REASON_STATE } from "./attendance";
+import { onAttendanceCallback, onAttendanceReason, REASON_STATE, sheetButton } from "./attendance";
 import { BTN, mainMenu } from "./keyboards";
 import { Telegram, escapeHtml, type CallbackQuery, type Message, type Update } from "./telegram";
 import { DENIED, HELP, UNKNOWN, WELCOME } from "./texts";
@@ -136,6 +136,11 @@ async function onMessage(ctx: Ctx, msg: Message) {
       return void (await ctx.tg.send(chatId, await homeWeather(), mainMenu));
     case "help":
       return void (await ctx.tg.send(chatId, HELP, mainMenu));
+    case "table": {
+      const button = sheetButton(ctx);
+      if (!button) return void (await ctx.tg.send(chatId, "Таблица посещаемости не подключена."));
+      return void (await ctx.tg.send(chatId, "📊 Таблица посещаемости", { inline_keyboard: [[button]] }));
+    }
     case "id":
       return void (await ctx.tg.send(
         chatId,

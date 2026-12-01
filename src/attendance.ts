@@ -2,7 +2,7 @@ import type { Ctx } from "./bot";
 import { COMMUTE } from "./commute";
 import { fetchLessons, humanDate, mskDate, mskHour } from "./schedule";
 import { accessToken, columnLetter, readRange, setNote, writeRange } from "./sheets";
-import { escapeHtml, type InlineKeyboard } from "./telegram";
+import { escapeHtml, type Button, type InlineKeyboard } from "./telegram";
 
 /**
  * Посещаемость. Кнопка «Присутствую» под «В вуз» → список сегодняшних пар:
@@ -40,6 +40,15 @@ export const REASON_STATE = "att:reason:";
 const today = () => mskDate(Math.floor(Date.now() / 1000));
 
 const configured = (ctx: Ctx) => !!(ctx.env.GOOGLE_SA_JSON && ctx.env.ATTENDANCE_SHEET_ID);
+
+/**
+ * Кнопка-ссылка на таблицу: на телефоне откроется приложение Google Таблицы
+ * (если установлено), на компьютере — браузер.
+ */
+export function sheetButton(ctx: Ctx): Button | null {
+  const id = ctx.env.ATTENDANCE_SHEET_ID;
+  return id ? { text: "📊 Открыть таблицу", url: `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit` } : null;
+}
 
 async function loadMark(ctx: Ctx, date: string): Promise<Mark | null> {
   const raw = await ctx.store.getSetting(markKey(date));
@@ -133,13 +142,17 @@ async function sync(ctx: Ctx, date: string, mark: Mark, lessons: DayLesson[]): P
 const shorten = (s: string, max = 30) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /** По кнопке на пару: ✅ — иду, ▫️ — нет. Нажатие переключает. */
-function lessonsKb(date: string, lessons: DayLesson[], picked: Set<number>): InlineKeyboard {
-  const rows = lessons.map((l, i) => [{
+function lessonsKb(ctx: Ctx, date: string, lessons: DayLesson[], picked: Set<number>): InlineKeyboard {
+  const rows: Button[][] = lessons.map((l, i) => [{
     text: `${picked.has(i) ? "✅" : "▫️"} ${l.start} ${shorten(l.name, 28)}${l.type ? ` · ${l.type}` : ""}`,
     callback_data: `att:t:${date}:${i}`,
   }]);
   // Причина нужна, только если пропущена хоть одна пара
-  if (picked.size < lessons.length) rows.push([{ text: "✏️ Причина пропуска", callback_data: `att:r:${date}` }]);
+  const last: Button[] = [];
+  if (picked.size < lessons.length) last.push({ text: "✏️ Причина пропуска", callback_data: `att:r:${date}` });
+  const sheet = sheetButton(ctx);
+  if (sheet) last.push(sheet);
+  if (last.length) rows.push(last);
   return { inline_keyboard: rows };
 }
 
@@ -201,7 +214,7 @@ export async function onAttendanceCallback(
   }
 
   const text = screenText(ctx, date, lessons, mark);
-  const kb = lessonsKb(date, lessons, new Set(mark?.picked ?? []));
+  const kb = lessonsKb(ctx, date, lessons, new Set(mark?.picked ?? []));
   // «Присутствую» под «В вуз» — новое сообщение, остальные кнопки меняют то же самое
   if (action === "ask") await ctx.tg.send(chatId, text, kb);
   else await ctx.tg.edit(chatId, messageId, text, kb);
@@ -232,7 +245,7 @@ export async function onAttendanceReason(ctx: Ctx, state: string, text: string, 
   await ctx.tg.send(chatId, reason ? `Записал причину: ${escapeHtml(reason)}` : "Причину не указал — в таблице будет «-».");
   const id = Number(messageId);
   if (id) {
-    await ctx.tg.edit(chatId, id, screenText(ctx, date, lessons, mark), lessonsKb(date, lessons, new Set(mark.picked ?? [])))
+    await ctx.tg.edit(chatId, id, screenText(ctx, date, lessons, mark), lessonsKb(ctx, date, lessons, new Set(mark.picked ?? [])))
       .catch(() => undefined); // старое сообщение могли удалить
   }
 }
