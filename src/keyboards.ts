@@ -5,7 +5,7 @@ export const BTN = {
   uni: "В вуз",
   schedule: "Расписание",
   weather: "Погода",
-  help: "Помощь",
+  help: "Помощь", // кнопки в меню нет, но со старой клавиатуры ещё может прийти
 } as const;
 
 /** Под «В вуз»: отметить посещаемость (см. attendance.ts). */
@@ -15,7 +15,6 @@ export const mainMenu: ReplyKeyboard = {
   keyboard: [
     [{ text: BTN.home }, { text: BTN.uni }],
     [{ text: BTN.schedule }, { text: BTN.weather }],
-    [{ text: BTN.help }],
   ],
   resize_keyboard: true,
   is_persistent: true,
