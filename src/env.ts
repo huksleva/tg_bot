@@ -10,6 +10,10 @@ export interface Env {
   RELAY_URL?: string;
   /** Секрет: пароль посредника */
   RELAY_SECRET?: string;
+  /** Секрет: JSON-ключ сервисного аккаунта Google (для таблицы посещаемости) */
+  GOOGLE_SA_JSON?: string;
+  /** ID Google Таблицы посещаемости (из её адреса) */
+  ATTENDANCE_SHEET_ID?: string;
   /** Только для тестов: адрес Bot API */
   TELEGRAM_API?: string;
 }

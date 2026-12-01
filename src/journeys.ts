@@ -2,6 +2,7 @@ import type { Ctx } from "./bot";
 import type { Stop, StopKind } from "./db";
 import { mskTime } from "./schedule";
 import { escapeHtml, type InlineKeyboard } from "./telegram";
+import { ATTEND_BUTTON } from "./keyboards";
 import { fetchForecast, nextScheduled, type Vehicle } from "./transport";
 
 /**
@@ -216,13 +217,13 @@ export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live") {
 export type PlanLine = (subscribed: boolean) => string;
 
 export const uniRefreshKb: InlineKeyboard = {
-  inline_keyboard: [[{ text: "Обновить прогноз", callback_data: "uni:refresh" }]],
+  inline_keyboard: [[{ text: "Обновить прогноз", callback_data: "uni:refresh" }, ATTEND_BUTTON]],
 };
 
 function uniKb(subscribed: boolean): InlineKeyboard {
   return {
     inline_keyboard: [
-      [{ text: "Обновить прогноз", callback_data: "uni:refresh" }],
+      [{ text: "Обновить прогноз", callback_data: "uni:refresh" }, ATTEND_BUTTON],
       [{
         text: subscribed ? "Не присылать перед парами" : "Присылать перед парами",
         callback_data: subscribed ? "uni:off" : "uni:on",

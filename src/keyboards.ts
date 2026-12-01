@@ -8,6 +8,9 @@ export const BTN = {
   help: "Помощь",
 } as const;
 
+/** Под «В вуз»: отметить посещаемость (см. attendance.ts). */
+export const ATTEND_BUTTON = { text: "✅ Присутствую", callback_data: "att:ask" };
+
 export const mainMenu: ReplyKeyboard = {
   keyboard: [
     [{ text: BTN.home }, { text: BTN.uni }],

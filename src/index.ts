@@ -1,5 +1,6 @@
 import type { Env } from "./env";
 import { Ctx, handleUpdate, parseIds, resetAccessCache } from "./bot";
+import { runAttendance } from "./attendance";
 import { runCommute } from "./commute";
 import { observeStops } from "./transport";
 import { ensureSchema } from "./db";
@@ -47,6 +48,7 @@ export default {
     await syncProfile(ctx);
     await observeStops(ctx).catch((e) => console.error("Наблюдение за остановками", e));
     await runCommute(ctx).catch((e) => console.error("Дорога домой", e));
+    await runAttendance(ctx).catch((e) => console.error("Посещаемость", e));
   },
 } satisfies ExportedHandler<Env>;
 

@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { Store } from "./db";
 import { onHomeCallback, onScheduleCallback, onUniScreenCallback, showHome, showSchedule, showUniScreen } from "./commute";
+import { onAttendanceCallback } from "./attendance";
 import { BTN, mainMenu } from "./keyboards";
 import { Telegram, escapeHtml, type CallbackQuery, type Message, type Update } from "./telegram";
 import { DENIED, HELP, UNKNOWN, WELCOME } from "./texts";
@@ -151,6 +152,9 @@ async function onCallback(ctx: Ctx, cb: CallbackQuery) {
   }
   if (msg && data.startsWith("uni:")) {
     return onUniScreenCallback(ctx, data, chatId, msg.message_id, cb.id);
+  }
+  if (msg && data.startsWith("att:")) {
+    return onAttendanceCallback(ctx, data, chatId, msg.message_id, cb.id);
   }
   if (msg && data.startsWith("home:")) {
     return onHomeCallback(ctx, data, chatId, msg.message_id, cb.id);
