@@ -1,11 +1,12 @@
 import type { Ctx } from "./bot";
 import { COMMUTE } from "./commute";
-import { fetchDay, humanDate, mskDate, mskHour } from "./schedule";
+import { fetchLessons, humanDate, mskDate, mskHour } from "./schedule";
 import { accessToken, columnLetter, readRange, writeCell } from "./sheets";
-import type { InlineKeyboard } from "./telegram";
+import { escapeHtml, type InlineKeyboard } from "./telegram";
 
 /**
- * Посещаемость. Кнопка «Присутствую» под «В вуз» → «на скольких парах из N».
+ * Посещаемость. Кнопка «Присутствую» под «В вуз» → список сегодняшних пар:
+ * нажатие ставит или снимает галочку у пары, доля отмеченных сразу пишется в таблицу.
  * Если в день с парами отметки нет, в 23:00 записывается 0. Бот сам ничего не присылает.
  *
  * Таблица — Google Таблица (ATTENDANCE_SHEET_ID), листы по месяцам («Декабрь»),
@@ -15,6 +16,7 @@ import type { InlineKeyboard } from "./telegram";
 interface Mark {
   attended: number;
   total: number;
+  picked?: number[]; // номера отмеченных пар в списке дня
   source: "button" | "auto";
   synced: boolean;
   error?: string;
@@ -27,7 +29,7 @@ const MONTHS = ["Январь", "Февраль", "Март", "Апрель", "�
   "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
 
 const markKey = (date: string) => `att:${date}`;
-const countKey = (date: string) => `att:count:${date}`;
+const lessonsKey = (date: string) => `att:lessons:${date}`;
 const closedKey = (date: string) => `att:closed:${date}`;
 const PENDING = "att:pending";
 const today = () => mskDate(Math.floor(Date.now() / 1000));
@@ -47,14 +49,26 @@ async function saveMark(ctx: Ctx, date: string, mark: Mark) {
   await ctx.store.setSetting(PENDING, JSON.stringify([...pending].sort()));
 }
 
-/** Сколько пар в этот день по расписанию (кэшируется на день). */
-async function lessonCount(ctx: Ctx, date: string): Promise<number> {
-  const cached = await ctx.store.getSetting(countKey(date));
-  if (cached !== null) return Number(cached);
-  const day = await fetchDay(COMMUTE.groupId, date);
-  const count = day?.count ?? 0;
-  await ctx.store.setSetting(countKey(date), String(count));
-  return count;
+interface DayLesson {
+  start: string;
+  end: string;
+  name: string;
+  type?: string; // лекц, лаб, практ
+}
+
+/** Пары дня по расписанию, без повторов по подгруппам (кэшируются на день). */
+async function dayLessons(ctx: Ctx, date: string): Promise<DayLesson[]> {
+  const cached = await ctx.store.getSetting(lessonsKey(date));
+  if (cached !== null) return JSON.parse(cached) as DayLesson[];
+  const unique = new Map<string, DayLesson>();
+  for (const l of await fetchLessons(COMMUTE.groupId, date)) {
+    const key = `${l.start}-${l.end}`;
+    if (!unique.has(key)) unique.set(key, { start: l.start, end: l.end, name: l.name ?? "Пара", type: l.type });
+  }
+  const minutes = (t: string) => Number(t.split(":")[0]) * 60 + Number(t.split(":")[1]);
+  const list = [...unique.values()].sort((x, y) => minutes(x.start) - minutes(y.start));
+  await ctx.store.setSetting(lessonsKey(date), JSON.stringify(list));
+  return list;
 }
 
 // ---------------- Таблица ----------------
@@ -103,71 +117,65 @@ async function sync(ctx: Ctx, date: string, mark: Mark): Promise<Mark> {
 
 // ---------------- Кнопки ----------------
 
-function pickKb(date: string, total: number): InlineKeyboard {
-  const buttons = Array.from({ length: total + 1 }, (_, k) => ({
-    text: k === 0 ? "Не был" : `${k} из ${total}`,
-    callback_data: `att:set:${date}:${k}:${total}`,
-  }));
-  const rows = [];
-  for (let i = 0; i < buttons.length; i += 4) rows.push(buttons.slice(i, i + 4));
-  return { inline_keyboard: rows };
+const shorten = (s: string, max = 30) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/** По кнопке на пару: ✅ — иду, ▫️ — нет. Нажатие переключает. */
+function lessonsKb(date: string, lessons: DayLesson[], picked: Set<number>): InlineKeyboard {
+  return {
+    inline_keyboard: lessons.map((l, i) => [{
+      text: `${picked.has(i) ? "✅" : "▫️"} ${l.start} ${shorten(l.name, 28)}${l.type ? ` · ${l.type}` : ""}`,
+      callback_data: `att:t:${date}:${i}`,
+    }]),
+  };
 }
 
-const editKb = (date: string): InlineKeyboard => ({
-  inline_keyboard: [[{ text: "Изменить", callback_data: `att:edit:${date}` }]],
-});
-
-function markLine(mark: Mark) {
-  const percent = Math.round((mark.attended / mark.total) * 100);
-  return `${mark.attended} из ${mark.total} пар (${percent}%)`;
+function statusLine(ctx: Ctx, mark: Mark | null) {
+  if (!mark) return "";
+  if (!configured(ctx)) return "\n<i>Таблица не подключена — отметка сохранена в боте и попадёт в таблицу после подключения.</i>";
+  if (mark.synced) return "\n<i>Записано в таблицу.</i>";
+  return `\n<i>В таблицу записать не удалось (${escapeHtml(mark.error ?? "ошибка")}), повторю через минуту.</i>`;
 }
 
-function statusLine(ctx: Ctx, mark: Mark) {
-  if (!configured(ctx)) return "<i>Таблица не подключена — отметка сохранена в боте и попадёт в таблицу после подключения.</i>";
-  if (mark.synced) return "<i>Записано в таблицу.</i>";
-  return `<i>В таблицу записать не удалось (${mark.error ?? "ошибка"}), повторю через минуту.</i>`;
-}
-
-async function pickText(ctx: Ctx, date: string, total: number) {
-  const mark = await loadMark(ctx, date);
-  const now = mark ? `\nСейчас отмечено: ${markLine(mark)}.` : "";
-  return `<b>📝 Посещаемость, ${humanDate(date)}</b>\nПар по расписанию: ${total}. На скольких был или будешь?${now}`;
+function screenText(ctx: Ctx, date: string, lessons: DayLesson[], mark: Mark | null) {
+  const n = mark?.attended ?? 0;
+  const total = lessons.length;
+  const summary = mark
+    ? `Отмечено: <b>${n} из ${total}</b> пар (${Math.round((n / total) * 100)}%).`
+    : "Отметь пары, на которые идёшь.";
+  return `<b>📝 Посещаемость, ${humanDate(date)}</b>\n${summary}${statusLine(ctx, mark)}`;
 }
 
 /** Нажатия кнопок «att:…». */
 export async function onAttendanceCallback(ctx: Ctx, data: string, chatId: number, messageId: number, cbId: string) {
-  const [, action, date = today(), k, n] = data.split(":");
-
-  if (action === "ask" || action === "edit") {
-    let total: number;
-    try {
-      total = await lessonCount(ctx, date);
-    } catch {
-      return void (await ctx.tg.answer(cbId, "Сайт расписания не ответил, попробуй позже"));
-    }
-    if (!total) return void (await ctx.tg.answer(cbId, "Сегодня пар нет"));
-    await ctx.tg.answer(cbId);
-    const text = await pickText(ctx, date, total);
-    // «Присутствую» под «В вуз» — новое сообщение, «Изменить» — то же самое
-    if (action === "ask") await ctx.tg.send(chatId, text, pickKb(date, total));
-    else await ctx.tg.edit(chatId, messageId, text, pickKb(date, total));
-    return;
+  const [, action, date = today(), index] = data.split(":");
+  let lessons: DayLesson[];
+  try {
+    lessons = await dayLessons(ctx, date);
+  } catch {
+    return void (await ctx.tg.answer(cbId, "Сайт расписания не ответил, попробуй позже"));
   }
+  if (!lessons.length) return void (await ctx.tg.answer(cbId, "Сегодня пар нет"));
 
-  if (action === "set") {
-    const attended = Number(k);
-    const total = Number(n);
-    if (!Number.isInteger(attended) || !Number.isInteger(total) || total <= 0) return void (await ctx.tg.answer(cbId));
-    await ctx.tg.answer(cbId, "Записываю…");
-    const mark = await sync(ctx, date, { attended, total, source: "button", synced: false });
+  let mark = await loadMark(ctx, date);
+  if (action === "t") {
+    const i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || i >= lessons.length) return void (await ctx.tg.answer(cbId));
+    const picked = new Set(mark?.picked ?? []);
+    if (picked.has(i)) picked.delete(i);
+    else picked.add(i);
+    await ctx.tg.answer(cbId, `${picked.has(i) ? "✅" : "Снято"}: ${shorten(lessons[i].name, 40)}`);
+    const list = [...picked].sort((a, b) => a - b);
+    mark = await sync(ctx, date, { attended: list.length, total: lessons.length, picked: list, source: "button", synced: false });
     await saveMark(ctx, date, mark);
-    await ctx.tg.edit(chatId, messageId,
-      `<b>📝 Посещаемость, ${humanDate(date)}</b>\n✅ Отмечено: ${markLine(mark)}.\n${statusLine(ctx, mark)}`,
-      editKb(date));
-    return;
+  } else {
+    await ctx.tg.answer(cbId);
   }
 
-  await ctx.tg.answer(cbId);
+  const text = screenText(ctx, date, lessons, mark);
+  const kb = lessonsKb(date, lessons, new Set(mark?.picked ?? []));
+  // «Присутствую» под «В вуз» — новое сообщение, остальные кнопки меняют то же самое
+  if (action === "ask") await ctx.tg.send(chatId, text, kb);
+  else await ctx.tg.edit(chatId, messageId, text, kb);
 }
 
 // ---------------- Cron ----------------
@@ -180,9 +188,9 @@ export async function runAttendance(ctx: Ctx) {
   const t = Math.floor(Date.now() / 1000);
   const date = mskDate(t);
   if (mskHour(t) >= CLOSE_HOUR && !(await ctx.store.getSetting(closedKey(date)))) {
-    const total = await lessonCount(ctx, date); // сайт не ответил — попробуем на следующей минуте
+    const total = (await dayLessons(ctx, date)).length; // сайт не ответил — попробуем на следующей минуте
     if (total > 0 && !(await loadMark(ctx, date))) {
-      await saveMark(ctx, date, { attended: 0, total, source: "auto", synced: false });
+      await saveMark(ctx, date, { attended: 0, total, picked: [], source: "auto", synced: false });
       console.log(`Посещаемость ${date}: отметки нет, записываю 0 из ${total}`);
     }
     await ctx.store.setSetting(closedKey(date), "1");
