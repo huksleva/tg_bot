@@ -91,7 +91,7 @@ function precipWindow(h: Forecast["hourly"], n: number, nowCode: number) {
     : kinds.has("snow") ? "снег" : "дождь";
   const endHour = h.time[last + 1] ? hour(h.time[last + 1]) : null;
   const to = last < n - 1 && endHour ? ` до ${endHour}` : "";
-  const from = first === 0 ? (to ? "" : " идёт и не закончится") : ` с ${hour(h.time[first])}`;
+  const from = first === 0 ? (to ? "" : ` все ${n} ч`) : ` с ${hour(h.time[first])}`;
   const icon = kinds.has("snow") && !kinds.has("rain") ? "🌨" : "☔️";
   return { text: `${icon} ${what[0].toUpperCase()}${what.slice(1)}${from}${to}${chance ? `, вероятность до ${chance}%` : ""}`, kinds };
 }
