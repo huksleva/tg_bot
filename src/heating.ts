@@ -102,6 +102,23 @@ export const heatKb: InlineKeyboard = {
   ],
 };
 
+/**
+ * Цвет кольца головки по инструкции FIBARO (FGT-001): Off — белое, полностью открыта
+ * (Manufacturer specific) — пурпурное, в Heat цвет зависит от уставки: 16° и ниже синее … 24° и выше красное.
+ */
+const RING: [number, string][] = [
+  [16, "🔵 синее"], [17, "🩵 голубое"], [18, "🩵 бирюзовое"], [19, "🟢 светло-зелёное"], [20, "🟢 зелёное"],
+  [21, "🟢 салатовое"], [22, "🟡 жёлтое"], [23, "🟠 оранжевое"],
+];
+
+export function ringColor(mode?: string, sp?: number) {
+  if (mode === "Off") return "⚪ белое";
+  if (mode && /manufacturer|fullpower/i.test(mode)) return "🟣 фиолетовое";
+  if (sp === undefined) return null;
+  const t = Math.round(sp);
+  return RING.find(([max]) => t <= max)?.[1] ?? "🔴 красное";
+}
+
 const deg = (v?: number) => (v === undefined ? "—" : `${Number.isInteger(v) ? v : v.toFixed(1)}°`);
 
 export function screenText(r: HubReport | null, pending: Command | null) {
@@ -117,6 +134,8 @@ export function screenText(r: HubReport | null, pending: Command | null) {
   else if (paused) head = `<b>${deg(r.sp)}</b>, вручную до ${mskTime(r.pauseUntil!)}`;
   else head = `<b>${deg(r.sp)}</b>, по сценарию`;
   lines.push(`Головка: ${head}`);
+  const ring = ringColor(r.mode, r.sp);
+  if (ring) lines.push(`Кольцо: ${ring}`);
   if (r.dead) lines.push("⚠️ Головка не на связи с хабом");
 
   const notes: string[] = [];
