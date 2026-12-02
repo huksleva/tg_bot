@@ -14,6 +14,8 @@ export interface Env {
   GOOGLE_SA_JSON?: string;
   /** ID Google Таблицы посещаемости (из её адреса) */
   ATTENDANCE_SHEET_ID?: string;
+  /** Необязательно: ключ хаба Yubii (иначе запоминается первый присланный, см. heating.ts) */
+  HUB_KEY?: string;
   /** Только для тестов: адрес Bot API */
   TELEGRAM_API?: string;
 }

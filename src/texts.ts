@@ -21,6 +21,7 @@ export const HELP =
   "  (там же можно включить сообщение через 30 минут после пар)\n\n" +
   "/weather — погода у дома: ветер, влажность, осадки\n" +
   "/table — открыть таблицу посещаемости\n" +
+  "/heat — отопление в детской: прогрев на час, теплее/холоднее, вернуть сценарий\n" +
   "/id — твой Telegram ID\n" +
   "/help — эта справка";
 
@@ -37,6 +38,7 @@ export const COMMANDS = [
   { command: "home", description: "Дорога домой: время с учётом пересадки" },
   { command: "weather", description: "Погода у дома" },
   { command: "table", description: "Таблица посещаемости" },
+  { command: "heat", description: "Отопление: прогрев, теплее/холоднее" },
   { command: "help", description: "Что умеет бот" },
   { command: "id", description: "Мой Telegram ID" },
 ];

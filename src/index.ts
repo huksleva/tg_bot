@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { Ctx, handleUpdate, parseIds, resetAccessCache } from "./bot";
 import { runAttendance } from "./attendance";
+import { onHubRequest } from "./heating";
 import { runCommute } from "./commute";
 import { observeStops } from "./transport";
 import { ensureSchema } from "./db";
@@ -24,6 +25,12 @@ export default {
 
     if (request.method !== "POST") {
       return new Response("Отрок Батракан на посту");
+    }
+
+    // Хаб умного дома: присылает состояние отопления и забирает команды (см. heating.ts)
+    if (url.pathname === "/hub") {
+      await ensureSchema(env.DB);
+      return onHubRequest(new Ctx(env, url.origin), request);
     }
 
     // Принимаем только запросы от Telegram
