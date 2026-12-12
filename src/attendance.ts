@@ -55,6 +55,15 @@ async function loadMark(ctx: Ctx, date: string): Promise<Mark | null> {
   return raw ? (JSON.parse(raw) as Mark) : null;
 }
 
+/**
+ * Был ли сегодня хоть на одной паре — по галочкам «Присутствую».
+ * Нет отметки или ни одной галочки — значит, не был (так же считает и автоматический 0 в 23:00).
+ */
+export async function attendedAny(ctx: Ctx, date: string) {
+  const mark = await loadMark(ctx, date);
+  return !!mark && mark.attended > 0;
+}
+
 async function saveMark(ctx: Ctx, date: string, mark: Mark) {
   await ctx.store.setSetting(markKey(date), JSON.stringify(mark));
   const pending = new Set(JSON.parse((await ctx.store.getSetting(PENDING)) ?? "[]") as string[]);

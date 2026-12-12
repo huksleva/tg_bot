@@ -6,6 +6,7 @@ export const BTN = {
   schedule: "Расписание",
   weather: "Погода",
   heat: "Отопление",
+  gpu: "Видеокарты",
   help: "Помощь", // кнопки в меню нет, но со старой клавиатуры ещё может прийти
 } as const;
 
@@ -16,7 +17,7 @@ export const mainMenu: ReplyKeyboard = {
   keyboard: [
     [{ text: BTN.home }, { text: BTN.uni }],
     [{ text: BTN.schedule }, { text: BTN.weather }],
-    [{ text: BTN.heat }],
+    [{ text: BTN.heat }, { text: BTN.gpu }],
   ],
   resize_keyboard: true,
   is_persistent: true,

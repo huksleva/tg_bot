@@ -8,6 +8,7 @@ import { DENIED, HELP, UNKNOWN, WELCOME } from "./texts";
 import { parseCommand } from "./utils";
 import { homeWeather } from "./weather";
 import { onHeatingCallback, showHeating } from "./heating";
+import { onGpuCallback, showGpuPrices } from "./gpu";
 
 export const parseIds = (s: string | null | undefined) =>
   (s ?? "").split(",").map((x) => x.trim()).filter((x) => /^\d+$/.test(x)).map(Number);
@@ -114,6 +115,7 @@ async function onMessage(ctx: Ctx, msg: Message) {
     case "Температура": // кнопка из старой клавиатуры
       return void (await ctx.tg.send(chatId, await homeWeather(), mainMenu));
     case BTN.heat: return showHeating(ctx, chatId);
+    case BTN.gpu: return showGpuPrices(ctx, chatId);
     case BTN.help: return void (await ctx.tg.send(chatId, HELP, mainMenu));
   }
 
@@ -140,6 +142,8 @@ async function onMessage(ctx: Ctx, msg: Message) {
       return void (await ctx.tg.send(chatId, HELP, mainMenu));
     case "heat":
       return showHeating(ctx, chatId);
+    case "gpu":
+      return showGpuPrices(ctx, chatId);
     case "table": {
       const button = sheetButton(ctx);
       if (!button) return void (await ctx.tg.send(chatId, "Таблица посещаемости не подключена."));
@@ -173,6 +177,9 @@ async function onCallback(ctx: Ctx, cb: CallbackQuery) {
   }
   if (msg && data.startsWith("heat:")) {
     return onHeatingCallback(ctx, data, chatId, msg.message_id, cb.id);
+  }
+  if (msg && data.startsWith("gpu:")) {
+    return onGpuCallback(ctx, data, chatId, msg.message_id, cb.id);
   }
   if (msg && data.startsWith("home:")) {
     return onHomeCallback(ctx, data, chatId, msg.message_id, cb.id);

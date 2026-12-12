@@ -4,6 +4,7 @@ import type { InlineKeyboard } from "./telegram";
 import { fetchDay, fetchLessons, humanDate, mskDate, mskHour, mskTime, mskToUnix } from "./schedule";
 import { escapeHtml } from "./telegram";
 import { compareOptions } from "./transport";
+import { attendedAny } from "./attendance";
 import { onUniCallback, showUni, uniRefreshKb, uniText, type PlanLine } from "./journeys";
 
 /** Настройки дороги домой. */
@@ -104,6 +105,11 @@ export async function runCommute(ctx: Ctx) {
 
   plan.sent = true;
   await savePlan(ctx, plan); // сначала отмечаем, чтобы не прислать дважды
+  // Не был на парах (нет галочек «Присутствую») — домой ехать не откуда, не пишем
+  if (!(await attendedAny(ctx, date))) {
+    console.log(`${date}: на парах не отмечен — «Пора домой» не присылаю`);
+    return;
+  }
   const header = `Пары кончились в ${plan.end}. Пора домой, господине.`;
   await notifySubscribers(ctx, date, "home", await ctx.store.listCommuteSubs(), refreshKb,
     () => commuteMessage(ctx, header));

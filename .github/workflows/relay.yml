@@ -39,6 +39,7 @@ jobs:
           source-root: relay
           include: |
             index.js
+            prices.js
             package.json
           environment: |
             RELAY_SECRET=${{ secrets.RELAY_SECRET }}

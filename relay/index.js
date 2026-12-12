@@ -11,8 +11,10 @@
  *   ?path=/Portal/transport/internalapi/...   — переслать запрос как есть
  *   ?gtfs=stops.txt&q=Комендантский&q=...     — найти строки в справочнике GTFS
  *                                               (feed.zip слишком большой, чтобы отдать целиком)
+ *   ?prices=rtx 5070 ti                        — цены в магазинах (см. prices.js)
  */
 const zlib = require("node:zlib");
+const { prices } = require("./prices");
 
 const https = require("node:https");
 
@@ -116,6 +118,9 @@ module.exports.handler = async (event) => {
 
   try {
     if (one("probe")) return await probe();
+    if (one("prices")) {
+      return { statusCode: 200, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(await prices(one("prices"))) };
+    }
     if (one("gtfs")) return await gtfsLookup(one("gtfs"), q.q || [], Number(one("limit")) || MAX_LINES);
 
     const path = one("path") || "";
