@@ -73,7 +73,7 @@ export function reportText(r: Report): string {
     const head = best
       ? `<b>${model.name}</b> — от <b>${rub(best.price)}</b> (${escapeHtml(best.shop)})\n${link(escapeHtml(best.title.slice(0, 70)), best.url)}`
       : `<b>${model.name}</b> — новых предложений не нашёл`;
-    const lines = shops.filter((s) => s.min).map((s) => {
+    const lines = shops.flatMap((s) => (s.min ? [{ ...s, min: s.min }] : [])).map((s) => {
       const median = s.count > 2 && s.median !== s.min.price ? `, обычно ~${rub(s.median!)}` : "";
       return `• ${escapeHtml(s.name)}${s.used ? " (б/у и новые)" : ""}: ${link(`от ${rub(s.min.price)}`, s.min.url)}${median} · ${s.count} шт.`;
     });
