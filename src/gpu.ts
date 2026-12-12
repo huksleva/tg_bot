@@ -5,7 +5,8 @@ import { escapeHtml, type InlineKeyboard } from "./telegram";
 /**
  * Цены на видеокарты в России. Кнопка «Видеокарты» / команда /gpu.
  *
- * Магазины (Wildberries, Ozon, Авито, DNS, Ситилинк, Регард, Яндекс Маркет, Price.ru)
+ * Магазины (Регард, Яндекс Маркет, Онлайнтрейд, XCOM, e-katalog; Wildberries, Ozon, Авито, DNS,
+ * Ситилинк — когда пускают: обычно закрыты защитой от ботов)
  * загружает посредник в Яндекс.Облаке (relay/prices.js), бот оставляет только нужную модель,
  * отбрасывает ноутбуки, сборки и аксессуары и считает по магазину минимум и медиану.
  * Для ориентира — рекомендованная цена NVIDIA в долларах по курсу ЦБ.
@@ -25,8 +26,8 @@ interface Model {
 }
 
 export const MODELS: Model[] = [
-  { key: "5070ti", name: "RTX 5070 Ti", query: "rtx 5070 ti", match: /5070\s*-?\s*ti\b/i, msrpUsd: 749, min: 45_000, max: 250_000 },
-  { key: "5080", name: "RTX 5080", query: "rtx 5080", match: /5080(?!\s*-?\s*(ti|super))/i, msrpUsd: 999, min: 65_000, max: 350_000 },
+  { key: "5070ti", name: "RTX 5070 Ti", query: "rtx 5070 ti", match: /5070\s*-?\s*ti\b/i, msrpUsd: 749, min: 45_000, max: 400_000 },
+  { key: "5080", name: "RTX 5080", query: "rtx 5080", match: /5080(?!\s*-?\s*(ti|super))/i, msrpUsd: 999, min: 65_000, max: 500_000 },
 ];
 
 /** Слова в названии, по которым это не отдельная видеокарта. */
@@ -72,9 +73,7 @@ export function reportText(r: Report): string {
     const head = best
       ? `<b>${model.name}</b> — от <b>${rub(best.price)}</b> (${escapeHtml(best.shop)})\n${link(escapeHtml(best.title.slice(0, 70)), best.url)}`
       : `<b>${model.name}</b> — новых предложений не нашёл`;
-    const lines = shops.map((s) => {
-      if (s.error) return `▫️ ${escapeHtml(s.name)}: <i>недоступен — ${escapeHtml(s.error)}</i>`;
-      if (!s.min) return `▫️ ${escapeHtml(s.name)}: нет в выдаче`;
+    const lines = shops.filter((s) => s.min).map((s) => {
       const median = s.count > 2 && s.median !== s.min.price ? `, обычно ~${rub(s.median!)}` : "";
       return `• ${escapeHtml(s.name)}${s.used ? " (б/у и новые)" : ""}: ${link(`от ${rub(s.min.price)}`, s.min.url)}${median} · ${s.count} шт.`;
     });
@@ -83,7 +82,10 @@ export function reportText(r: Report): string {
       : `\n<i>Рекомендованная цена NVIDIA: $${model.msrpUsd}</i>`;
     return `${head}\n${lines.join("\n")}${msrp}`;
   });
-  return `<b>🎮 Цены на видеокарты</b> · ${time}\n\n${blocks.join("\n\n")}`;
+  // Недоступные магазины — одной строкой в конце, без подробностей
+  const failed = [...new Set(r.models.flatMap((m) => m.shops.filter((s) => !s.min).map((s) => s.name)))];
+  const footer = failed.length ? `\n\n<i>Не пустили или нет в продаже: ${escapeHtml(failed.join(", "))}</i>` : "";
+  return `<b>🎮 Цены на видеокарты</b> · ${time}\n\n${blocks.join("\n\n")}${footer}`;
 }
 
 const refreshKb: InlineKeyboard = { inline_keyboard: [[{ text: "🔄 Обновить", callback_data: "gpu:refresh" }]] };

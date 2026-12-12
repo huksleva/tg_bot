@@ -28,7 +28,9 @@ const SHOPS = {
   citilink: { name: "Ситилинк", run: (q) => htmlShop(`https://www.citilink.ru/search/?text=${enc(q)}`, "https://www.citilink.ru") },
   regard: { name: "Регард", run: (q) => htmlShop(`https://www.regard.ru/catalog?search=${enc(q)}`, "https://www.regard.ru") },
   market: { name: "Яндекс Маркет", run: (q) => htmlShop(`https://market.yandex.ru/search?text=${enc(q)}&hid=91031`, "https://market.yandex.ru") },
-  priceru: { name: "Price.ru", run: (q) => htmlShop(`https://price.ru/search/?query=${enc(q)}`, "https://price.ru") },
+  onlinetrade: { name: "Онлайнтрейд", run: (q) => htmlShop(`https://www.onlinetrade.ru/sitesearch.html?query=${enc(q)}`, "https://www.onlinetrade.ru") },
+  xcom: { name: "XCOM", run: (q) => htmlShop(`https://www.xcom-shop.ru/search/?q=${enc(q)}`, "https://www.xcom-shop.ru") },
+  ekatalog: { name: "e-katalog", run: (q) => htmlShop(`https://www.e-katalog.ru/ek-list.php?search_=${enc(q)}`, "https://www.e-katalog.ru") },
 };
 
 const enc = encodeURIComponent;
@@ -136,7 +138,8 @@ function collectStrings(v, out, depth = 0) {
 
 async function htmlShop(url, base) {
   const html = await get(url);
-  const items = extract(html, base);
+  // Товар без ссылки (например, общая «цена от» по странице) ведёт на саму страницу поиска
+  const items = extract(html, base).map((it) => ({ ...it, url: it.url || url }));
   if (!items.length && html.length < 30000) throw new Error("страница без товаров");
   return items;
 }
