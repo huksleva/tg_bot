@@ -10,7 +10,9 @@ import { escapeHtml, type InlineKeyboard } from "./telegram";
  * загружает посредник в Яндекс.Облаке (relay/prices.js), бот оставляет только нужную модель,
  * отбрасывает ноутбуки, сборки и аксессуары и считает по магазину минимум и медиану.
  * Для ориентира — рекомендованная цена NVIDIA в долларах по курсу ЦБ.
- * Результат кэшируется на 20 минут, кнопка «Обновить» собирает заново.
+ * Если задан секрет SCRAPER_KEY (ключ ScrapingBee), Авито, Ozon и DNS загружаются через него —
+ * это ~90 кредитов за обновление, поэтому результат кэшируется на 3 часа (без ключа — на 20 минут).
+ * Кнопка «Обновить» собирает заново.
  */
 
 interface Model {
@@ -35,14 +37,14 @@ const EXCLUDE = /ноутбук|laptop|компьютер|системный б�
 
 interface Item { title: string; price: number; url: string | null }
 interface ShopResult { id: string; name: string; items?: Item[]; error?: string }
-interface RelayAnswer { query: string; at: number; shops: ShopResult[] }
+interface RelayAnswer { query: string; at: number; scraperCost?: number; shops: ShopResult[] }
 
 interface ShopStats { name: string; count: number; min?: Item; median?: number; error?: string; used?: boolean }
 interface ModelReport { model: Model; shops: ShopStats[]; best?: Item & { shop: string } }
 interface Report { at: number; usdRate: number | null; models: ModelReport[] }
 
 const CACHE_KEY = "gpu:report";
-const CACHE_SEC = 20 * 60;
+const cacheSec = (env: Env) => (env.SCRAPER_KEY ? 3 * 3600 : 20 * 60);
 
 /** Оставляет товары этой модели и считает цены по магазину. */
 export function summarize(model: Model, shops: ShopResult[]): ModelReport {
@@ -92,8 +94,8 @@ const refreshKb: InlineKeyboard = { inline_keyboard: [[{ text: "🔄 Обнов�
 
 async function relayPrices(env: Env, query: string): Promise<RelayAnswer> {
   const res = await fetch(`${env.RELAY_URL}?prices=${encodeURIComponent(query)}`, {
-    headers: { "X-Relay-Secret": env.RELAY_SECRET! },
-    signal: AbortSignal.timeout(40_000),
+    headers: { "X-Relay-Secret": env.RELAY_SECRET!, ...(env.SCRAPER_KEY ? { "X-Scraper-Key": env.SCRAPER_KEY } : {}) },
+    signal: AbortSignal.timeout(58_000), // ScrapingBee с браузером бывает небыстрым
   });
   if (!res.ok) throw new Error(`посредник: HTTP ${res.status}`);
   return (await res.json()) as RelayAnswer;
@@ -113,6 +115,8 @@ async function usdRate(): Promise<number | null> {
 async function buildReport(ctx: Ctx): Promise<Report> {
   if (!ctx.env.RELAY_URL || !ctx.env.RELAY_SECRET) throw new Error("посредник не настроен");
   const [rate, ...answers] = await Promise.all([usdRate(), ...MODELS.map((m) => relayPrices(ctx.env, m.query))]);
+  const cost = answers.reduce((sum, a) => sum + (a.scraperCost ?? 0), 0);
+  if (cost) console.log(`Цены на видеокарты: ScrapingBee потратил ${cost} кредитов`);
   const report: Report = {
     at: Math.floor(Date.now() / 1000),
     usdRate: rate,
@@ -128,10 +132,10 @@ async function cachedReport(ctx: Ctx): Promise<Report | null> {
   const r = JSON.parse(raw) as Report;
   // Регулярки модели в JSON не сохраняются — подставляем из кода
   r.models.forEach((mr) => (mr.model = MODELS.find((m) => m.key === mr.model.key) ?? mr.model));
-  return Date.now() / 1000 - r.at < CACHE_SEC ? r : null;
+  return Date.now() / 1000 - r.at < cacheSec(ctx.env) ? r : null;
 }
 
-const WAIT = "🎮 Собираю цены по магазинам, это секунд 10–20…";
+const WAIT = "🎮 Собираю цены по магазинам, это до минуты…";
 
 /** Кнопка «Видеокарты» / команда /gpu. */
 export async function showGpuPrices(ctx: Ctx, chatId: number) {

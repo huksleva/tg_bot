@@ -9,6 +9,11 @@
  * страниц (__NEXT_DATA__ и т.п.) и микроразметка itemprop. Так разметка магазина может
  * меняться, а цены всё равно находятся. Многие магазины прячутся за защитой от ботов —
  * тогда в ответе честная ошибка, а не пусто.
+ *
+ * Запасной путь — ScrapingBee (scrapingbee.com): если бот прислал ключ (заголовок X-Scraper-Key),
+ * то Авито, Ozon и DNS, не пустившие напрямую, загружаются через его прокси с российскими адресами
+ * (DNS — ещё и в настоящем браузере). Это платно: Авито и Ozon — 10 кредитов, DNS — 25,
+ * поэтому сначала всегда пробуем бесплатно напрямую.
  */
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -23,8 +28,16 @@ const MAX_ITEMS = 60;
 const SHOPS = {
   wb: { name: "Wildberries", run: wildberries },
   ozon: { name: "Ozon", run: ozon },
-  avito: { name: "Авито", run: (q) => htmlShop(`https://www.avito.ru/rossiya/tovary_dlya_kompyutera/komplektuyuschie/videokarty?q=${enc(q)}&s=1`, "https://www.avito.ru") },
-  dns: { name: "DNS", run: (q) => htmlShop(`https://www.dns-shop.ru/search/?q=${enc(q)}&category=17a89aab16404e77`, "https://www.dns-shop.ru") },
+  avito: {
+    name: "Авито",
+    run: (q, ctx) => htmlShop(`https://www.avito.ru/rossiya/tovary_dlya_kompyutera/komplektuyuschie/videokarty?q=${enc(q)}&s=1`,
+      "https://www.avito.ru", ctx, { js: false }),
+  },
+  dns: {
+    name: "DNS",
+    run: (q, ctx) => htmlShop(`https://www.dns-shop.ru/search/?q=${enc(q)}&category=17a89aab16404e77`,
+      "https://www.dns-shop.ru", ctx, { js: true, waitFor: ".product-buy__price" }, dnsItems),
+  },
   citilink: { name: "Ситилинк", run: (q) => htmlShop(`https://www.citilink.ru/search/?text=${enc(q)}`, "https://www.citilink.ru") },
   regard: { name: "Регард", run: (q) => htmlShop(`https://www.regard.ru/catalog?search=${enc(q)}`, "https://www.regard.ru") },
   market: { name: "Яндекс Маркет", run: (q) => htmlShop(`https://market.yandex.ru/search?text=${enc(q)}&hid=91031`, "https://market.yandex.ru") },
@@ -35,19 +48,20 @@ const SHOPS = {
 
 const enc = encodeURIComponent;
 
-/** Все магазины параллельно; каждый либо с товарами, либо с ошибкой. */
-async function prices(query) {
+/** Все магазины параллельно; каждый либо с товарами, либо с ошибкой. scraperKey — ключ ScrapingBee или пусто. */
+async function prices(query, scraperKey) {
   const q = String(query || "").slice(0, 60);
+  const ctx = { key: scraperKey || null, cost: 0 };
   const results = await Promise.all(Object.entries(SHOPS).map(async ([id, shop]) => {
     const t = Date.now();
     try {
-      const items = (await shop.run(q)).filter(validItem).slice(0, MAX_ITEMS);
+      const items = (await shop.run(q, ctx)).filter(validItem).slice(0, MAX_ITEMS);
       return { id, name: shop.name, ms: Date.now() - t, items };
     } catch (e) {
       return { id, name: shop.name, ms: Date.now() - t, error: String((e && e.message) || e).slice(0, 120) };
     }
   }));
-  return { query: q, at: Math.floor(Date.now() / 1000), shops: results };
+  return { query: q, at: Math.floor(Date.now() / 1000), scraperCost: ctx.cost, shops: results };
 }
 
 function validItem(it) {
@@ -69,6 +83,41 @@ async function get(url, headers = HTML_HEADERS, timeoutMs = 15000) {
     throw new Error(`защита от ботов (HTTP ${res.status})`);
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return body;
+}
+
+/**
+ * Сначала напрямую; не пустили и есть ключ ScrapingBee — через него.
+ * proxy: { js, waitFor } — нужен ли браузер и какого элемента ждать; null — только напрямую.
+ */
+async function fetchPage(url, headers, ctx, proxy) {
+  try {
+    return await get(url, headers, proxy && ctx.key ? 7000 : 15000);
+  } catch (e) {
+    if (!proxy || !ctx.key) throw e;
+    return viaScrapingBee(url, ctx, proxy);
+  }
+}
+
+async function viaScrapingBee(url, ctx, proxy) {
+  const params = new URLSearchParams({
+    url, premium_proxy: "true", country_code: "ru", render_js: proxy.js ? "true" : "false", timeout: "40000",
+  });
+  if (proxy.waitFor) params.set("wait_for", proxy.waitFor);
+  let res;
+  try {
+    res = await fetch(`https://app.scrapingbee.com/api/v1/?${params}`, {
+      headers: { Authorization: `Bearer ${ctx.key}` },
+      signal: AbortSignal.timeout(45000),
+    });
+  } catch {
+    throw new Error("ScrapingBee не ответил");
+  }
+  ctx.cost += Number(res.headers.get("spb-cost") || 0);
+  const body = await res.text();
+  if (res.status === 401) throw new Error("ScrapingBee: кончились кредиты или неверный ключ");
+  if (!res.ok) throw new Error(`ScrapingBee: HTTP ${res.status}`);
+  if (looksLikeBotWall(body)) throw new Error("защита от ботов, даже через ScrapingBee");
   return body;
 }
 
@@ -104,9 +153,11 @@ async function wildberries(q) {
   throw lastError || new Error("нет ответа");
 }
 
-async function ozon(q) {
+async function ozon(q, ctx) {
   const url = `https://www.ozon.ru/api/entrypoint-api.bx/page/json/v2?url=${enc(`/search/?text=${q}&category=15720`)}`;
-  const data = JSON.parse(await get(url, { ...HTML_HEADERS, Accept: "application/json" }));
+  const raw = await fetchPage(url, { ...HTML_HEADERS, Accept: "application/json" }, ctx, { js: false });
+  let data;
+  try { data = JSON.parse(raw); } catch { throw new Error("Ozon прислал не данные, а страницу"); }
   const items = [];
   for (const [key, raw] of Object.entries(data.widgetStates || {})) {
     if (!/search|tile|catalog/i.test(key) || typeof raw !== "string") continue;
@@ -136,10 +187,11 @@ function collectStrings(v, out, depth = 0) {
 
 // ---------------- Общий разбор HTML ----------------
 
-async function htmlShop(url, base) {
-  const html = await get(url);
+async function htmlShop(url, base, ctx = { key: null, cost: 0 }, proxy = null, ownParser = null) {
+  const html = await fetchPage(url, HTML_HEADERS, ctx, proxy);
+  const own = ownParser ? ownParser(html, base) : [];
   // Товар без ссылки (например, общая «цена от» по странице) ведёт на саму страницу поиска
-  const items = extract(html, base).map((it) => ({ ...it, url: it.url || url }));
+  const items = (own.length ? own : extract(html, base)).map((it) => ({ ...it, url: it.url || url }));
   if (!items.length && html.length < 30000) throw new Error("страница без товаров");
   return items;
 }
@@ -161,8 +213,8 @@ function extract(html, base) {
     const data = safeJson(m[1]);
     if (data) walk(data, found, base);
   }
-  // 3. Микроразметка: блок с itemprop="name" и itemprop="price"
-  if (!found.length) {
+  // 3. Микроразметка: блок с itemprop="name" и itemprop="price" (Авито и др.)
+  {
     for (const block of html.split(/data-marker=["']item["']|itemtype=["']https?:\/\/schema\.org\/Product["']/i).slice(1)) {
       const chunk = block.slice(0, 8000);
       const price = chunk.match(/itemprop=["']price["'][^>]*content=["'](\d+)/i);
@@ -179,6 +231,19 @@ function extract(html, base) {
     seen.add(key);
     return true;
   });
+}
+
+/** DNS: карточки каталога (цены появляются после работы скриптов, поэтому страница — из браузера). */
+function dnsItems(html, base) {
+  const out = [];
+  for (const block of html.split(/class="catalog-product\b/).slice(1)) {
+    const c = block.slice(0, 8000);
+    const name = c.match(/catalog-product__name[^>]*>\s*(?:<span>)?([^<]+)/);
+    const href = c.match(/catalog-product__name[^>]*href="([^"]+)"/) || c.match(/href="(\/product\/[^"]+)"/);
+    const price = c.match(/product-buy__price[^>]*>([\d\s\u00a0\u2009]+)/);
+    if (name && price) out.push({ title: decode(name[1]), price: Number(price[1].replace(/\D/g, "")), url: href ? absolute(href[1], base) : null });
+  }
+  return out;
 }
 
 const TITLE_KEYS = ["name", "title", "shortName", "productName", "fullName"];

@@ -119,7 +119,7 @@ module.exports.handler = async (event) => {
   try {
     if (one("probe")) return await probe();
     if (one("prices")) {
-      return { statusCode: 200, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(await prices(one("prices"))) };
+      return { statusCode: 200, headers: { "Content-Type": "application/json; charset=utf-8" }, body: JSON.stringify(await prices(one("prices"), headers["X-Scraper-Key"] || headers["x-scraper-key"])) };
     }
     if (one("gtfs")) return await gtfsLookup(one("gtfs"), q.q || [], Number(one("limit")) || MAX_LINES);
 

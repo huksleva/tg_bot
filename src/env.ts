@@ -10,6 +10,8 @@ export interface Env {
   RELAY_URL?: string;
   /** Секрет: пароль посредника */
   RELAY_SECRET?: string;
+  /** Необязательно, секрет: ключ ScrapingBee — цены с Авито, Ozon и DNS (см. gpu.ts) */
+  SCRAPER_KEY?: string;
   /** Секрет: JSON-ключ сервисного аккаунта Google (для таблицы посещаемости) */
   GOOGLE_SA_JSON?: string;
   /** ID Google Таблицы посещаемости (из её адреса) */
