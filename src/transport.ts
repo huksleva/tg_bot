@@ -230,6 +230,18 @@ const HOME_BUSES = {
   "171": { stop: "Глухарская ул.", ride: 7, walk: 7 },
   "182": { stop: "Глухарская ул., 5", ride: 6, walk: 7 },
 };
+/**
+ * Пакистанское такси: от метро по Комендантскому пр. до перекрёстка с Плесецкой ул., дальше пешком.
+ * Расписания и прогноза нет — только примерное время, если сесть сейчас.
+ */
+const TAXI = { name: "Пакистанское такси", price: 200, ride: 5, walk: 10 };
+
+function taxiLine(now: number) {
+  const home = now + (TAXI.ride + TAXI.walk) * 60;
+  return `🚕 ${TAXI.name} · ${TAXI.price} ₽: ~${TAXI.ride} мин до угла Комендантского и Плесецкой` +
+    ` + ${TAXI.walk} мин пешком → дома ≈${mskTime(home)}, если сесть сейчас`;
+}
+
 const CHANGE_ROUTES = ["258", "171", "182"] as const;
 const SHAVROVA_BUS_STOP: Stop = {
   id: 0,
@@ -407,7 +419,7 @@ export async function compareOptions(ctx: Ctx, mode: ForecastMode = "live"): Pro
       escapeHtml(capitalize(best.plan.path)
         .replace(`в ${mskTime(best.at!)}`, `в ${mskTime(best.at!)} (${inMin(best.at!, now)})`))
     : "Сейчас не удалось рассчитать время прибытия домой.";
-  const others = options.filter((o) => o !== best).map((o) => optionLine(o, now));
+  const others = [...options.filter((o) => o !== best).map((o) => optionLine(o, now)), taxiLine(now)];
 
   const siteDown = mode === "live" && reports.some((r) => r.stop.orgp_id && !r.vehicles);
   if (mode === "quick") notes.push("Загружаю живой прогноз…");
