@@ -154,8 +154,11 @@ function brief(j: Journey, plan: Plan | null) {
   return `${escapeHtml(j.title)}: выйти ${mark}${mskTime(plan.leave)} → у метро ${mark}${mskTime(plan.arrival)}`;
 }
 
-/** Текст «В вуз». mode = "quick" — без запросов к сайту транспорта, только расписание. */
-export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live") {
+/**
+ * Текст «В вуз». mode = "quick" — без запросов к сайту транспорта, только расписание.
+ * countdown — дописывать «(через N мин)»: только в первом сообщении, не при обновлении.
+ */
+export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live", countdown = true) {
   const t = nowSec();
 
   // Живой прогноз по каждой остановке маршрута — параллельно
@@ -191,7 +194,7 @@ export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live") {
     .sort((a, b) => a.arrival - b.arrival || Number(a.estimated) - Number(b.estimated))[0];
 
   const verdict = best
-    ? `🚪 <b>Выходи в ${best.estimated ? "≈" : ""}${mskTime(best.leave)} (${leaveIn(best.leave)})</b>\n` +
+    ? `🚪 <b>Выходи в ${best.estimated ? "≈" : ""}${mskTime(best.leave)}${countdown ? ` (${leaveIn(best.leave)})` : ""}</b>\n` +
       `${escapeHtml(best.journey.title)} · у метро в ${mskTime(best.arrival)}\n` +
       `${escapeHtml(describe(best))}`
     : "Не нашёл ни одного варианта — транспорт, похоже, уже не ходит.";
@@ -224,9 +227,9 @@ function uniKb(subscribed: boolean): InlineKeyboard {
   };
 }
 
-async function screen(ctx: Ctx, chatId: number, mode: "live" | "quick", planLine: PlanLine) {
+async function screen(ctx: Ctx, chatId: number, mode: "live" | "quick", planLine: PlanLine, countdown = true) {
   const subscribed = await ctx.store.isUniSub(chatId);
-  const body = await uniText(ctx, mode);
+  const body = await uniText(ctx, mode, countdown);
   return {
     text: `<b>🎓 В вуз — до ${TO_UNI.goal}</b>\n\n${body}\n\n${planLine(subscribed)}`,
     kb: uniKb(subscribed),
@@ -247,8 +250,9 @@ export async function onUniCallback(
   if (data === "uni:on") await ctx.store.setUniSub(chatId, true);
   if (data === "uni:off") await ctx.store.setUniSub(chatId, false);
   await ctx.tg.answer(cbId, data === "uni:on" ? "Буду присылать" : data === "uni:off" ? "Не буду присылать" : "Обновляю прогноз…");
-  const quick = await screen(ctx, chatId, "quick", planLine);
+  // При обновлении «(через N мин)» не пишем — оно было только в первом сообщении
+  const quick = await screen(ctx, chatId, "quick", planLine, false);
   await ctx.tg.edit(chatId, messageId, quick.text, quick.kb);
-  const full = await screen(ctx, chatId, "live", planLine);
+  const full = await screen(ctx, chatId, "live", planLine, false);
   if (full.text !== quick.text) await ctx.tg.edit(chatId, messageId, full.text, full.kb);
 }
