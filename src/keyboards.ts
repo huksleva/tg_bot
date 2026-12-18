@@ -11,7 +11,7 @@ export const BTN = {
 } as const;
 
 /** Под «В вуз»: отметить посещаемость (см. attendance.ts). */
-export const ATTEND_BUTTON = { text: "✅ Присутствую", callback_data: "att:ask" };
+export const ATTEND_BUTTON = { text: "Присутствую", callback_data: "att:ask" };
 
 export const mainMenu: ReplyKeyboard = {
   keyboard: [
