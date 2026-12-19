@@ -136,11 +136,13 @@ function bestPlan(journey: Journey, live: Map<number, Vehicle[] | null>, now: nu
 const mins = (at: number) => Math.max(0, Math.round((at - nowSec()) / 60));
 const leaveIn = (at: number) => (mins(at) === 0 ? "сейчас" : `через ${mins(at)} мин`);
 const ICON: Record<StopKind, string> = { bus: "🚌", tram: "🚋", trolley: "🚎" };
+/** 🟢 — транспорт виден на карте (живой прогноз), ⚪ — на карте нет, время по расписанию. */
+const dot = (estimated: boolean) => (estimated ? "⚪" : "🟢");
 
 /** Подробный путь для лучшего варианта. */
 function describe(plan: Plan) {
   const parts = plan.steps.map((s) => {
-    const dep = `${ICON[s.leg.kind]} ${s.dep.route} в ${s.dep.estimated ? "≈" : ""}${mskTime(s.dep.at)}`;
+    const dep = `${dot(s.dep.estimated)} ${ICON[s.leg.kind]} ${s.dep.route} в ${s.dep.estimated ? "≈" : ""}${mskTime(s.dep.at)}`;
     const walk = s.leg.walkAfter ? `, ${s.leg.walkAfter} мин пешком` : "";
     return `${dep} → ${s.leg.alight}${walk}`;
   });
@@ -151,7 +153,7 @@ function describe(plan: Plan) {
 function brief(j: Journey, plan: Plan | null) {
   if (!plan) return `${escapeHtml(j.title)} — рейсов уже нет`;
   const mark = plan.estimated ? "≈" : "";
-  return `${escapeHtml(j.title)}: выйти ${mark}${mskTime(plan.leave)} → у метро ${mark}${mskTime(plan.arrival)}`;
+  return `${dot(plan.estimated)} ${escapeHtml(j.title)}: выйти ${mark}${mskTime(plan.leave)} → у метро ${mark}${mskTime(plan.arrival)}`;
 }
 
 /**
@@ -201,7 +203,7 @@ export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live", countdo
   const others = plans.filter(({ plan }) => plan !== best).map(({ j, plan }) => brief(j, plan));
   if (mode === "quick") notes.push("Загружаю живой прогноз…");
   if (siteDown) notes.push("Сайт транспорта не ответил — часть времени по расписанию");
-  if (plans.some((p) => p.plan?.estimated)) notes.push("≈ — примерно, по расписанию");
+  notes.push(`🟢 на карте · ⚪ нет на карте${plans.some((p) => p.plan?.estimated) ? " · ≈ — примерно, по расписанию" : ""}`);
   const list = others.length ? `\n\n<b>Другие варианты</b>\n${others.join("\n")}` : "";
   return `${verdict}${list}${notes.length ? `\n\n<i>${notes.join("\n")}</i>` : ""}`;
 }

@@ -333,8 +333,12 @@ interface RouteOption {
   route: string;
   at?: number; // ближайший рейс, на который успеваешь
   estimated: boolean;
+  onMap: boolean; // рейс виден на карте: живой прогноз, GPS или недавний снимок
   plan: HomePlan | null;
 }
+
+/** 🟢 — транспорт виден на карте, ⚪ — на карте нет, время по расписанию. */
+const dot = (onMap: boolean) => (onMap ? "🟢" : "⚪");
 
 function routeOption(
   report: StopReport, route: string, gps: GpsReport | null, transfer: Vehicle[] | null, now: number,
@@ -353,12 +357,12 @@ function routeOption(
   const at = usable?.at ?? guess?.at;
   const estimated = !usable || !!usable.gps || snapshotAt !== undefined;
   const plan = at === undefined ? null : homePlan(stop, { route, at, estimated }, transfer);
-  return { stop, route, at, estimated, plan };
+  return { stop, route, at, estimated, onMap: !!usable, plan };
 }
 
 /** Одна строка на маршрут: когда подойдёт и когда будешь дома. */
 function optionLine(o: RouteOption, now: number) {
-  const name = `${KIND_ICON[o.stop.kind] ?? ""} ${KIND_NAME[o.stop.kind] ?? o.stop.kind} ${escapeHtml(o.route)}`;
+  const name = `${dot(o.onMap)} ${KIND_ICON[o.stop.kind] ?? ""} ${KIND_NAME[o.stop.kind] ?? o.stop.kind} ${escapeHtml(o.route)}`;
   const where = o.stop.walk_min ? ` · ${escapeHtml(o.stop.name)}, идти ${o.stop.walk_min} мин` : "";
   if (o.at === undefined) return `${name}${where} — рейсов сегодня нет`;
   const dep = `${o.estimated ? "≈" : ""}${mskTime(o.at)} (${inMin(o.at, now)})`;
@@ -416,7 +420,7 @@ export async function compareOptions(ctx: Ctx, mode: ForecastMode = "live"): Pro
 
   const verdict = best?.plan
     ? `🏁 <b>Дома в ${best.plan.estimated ? "≈" : ""}${mskTime(best.plan.arrival)}</b>\n` +
-      escapeHtml(capitalize(best.plan.path)
+      `${dot(best.onMap)} ` + escapeHtml(capitalize(best.plan.path)
         .replace(`в ${mskTime(best.at!)}`, `в ${mskTime(best.at!)} (${inMin(best.at!, now)})`))
     : "Сейчас не удалось рассчитать время прибытия домой.";
   const others = [...options.filter((o) => o !== best).map((o) => optionLine(o, now)), taxiLine(now)];
@@ -424,7 +428,7 @@ export async function compareOptions(ctx: Ctx, mode: ForecastMode = "live"): Pro
   const siteDown = mode === "live" && reports.some((r) => r.stop.orgp_id && !r.vehicles);
   if (mode === "quick") notes.push("Загружаю живой прогноз…");
   else notes.push(`Обновлено в ${mskTime(now)}${siteDown ? " · сайт транспорта не ответил, часть времени по расписанию" : ""}`);
-  if (options.some((o) => o.estimated || o.plan?.estimated)) notes.push("≈ — примерно, по расписанию");
+  notes.push(`🟢 на карте · ⚪ нет на карте${options.some((o) => o.estimated || o.plan?.estimated) ? " · ≈ — примерно" : ""}`);
 
   const list = others.length ? `\n\n<b>Другие варианты</b>\n${others.join("\n")}` : "";
   return `${verdict}${list}\n\n<i>${notes.join("\n")}</i>`;
