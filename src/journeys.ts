@@ -142,7 +142,7 @@ const dot = (estimated: boolean) => (estimated ? "⚪" : "🟢");
 /** Подробный путь для лучшего варианта. */
 function describe(plan: Plan) {
   const parts = plan.steps.map((s) => {
-    const dep = `${dot(s.dep.estimated)} ${ICON[s.leg.kind]} ${s.dep.route} в ${s.dep.estimated ? "≈" : ""}${mskTime(s.dep.at)}`;
+    const dep = `${dot(s.dep.estimated)} ${ICON[s.leg.kind]} ${s.dep.route} в ${mskTime(s.dep.at)}`;
     const walk = s.leg.walkAfter ? `, ${s.leg.walkAfter} мин пешком` : "";
     return `${dep} → ${s.leg.alight}${walk}`;
   });
@@ -152,8 +152,7 @@ function describe(plan: Plan) {
 /** Короткая строка для остальных вариантов. */
 function brief(j: Journey, plan: Plan | null) {
   if (!plan) return `${escapeHtml(j.title)} — рейсов уже нет`;
-  const mark = plan.estimated ? "≈" : "";
-  return `${dot(plan.estimated)} ${escapeHtml(j.title)}: выйти ${mark}${mskTime(plan.leave)} → у метро ${mark}${mskTime(plan.arrival)}`;
+  return `${dot(plan.estimated)} ${escapeHtml(j.title)}: выйти ${mskTime(plan.leave)} → у метро ${mskTime(plan.arrival)}`;
 }
 
 /**
@@ -196,14 +195,13 @@ export async function uniText(ctx: Ctx, mode: "live" | "quick" = "live", countdo
     .sort((a, b) => a.arrival - b.arrival || Number(a.estimated) - Number(b.estimated))[0];
 
   const verdict = best
-    ? `🚪 <b>Выходи в ${best.estimated ? "≈" : ""}${mskTime(best.leave)}${countdown ? ` (${leaveIn(best.leave)})` : ""}</b>\n` +
+    ? `🚪 <b>Выходи в ${mskTime(best.leave)}${countdown ? ` (${leaveIn(best.leave)})` : ""}</b>\n` +
       `${escapeHtml(best.journey.title)} · у метро в ${mskTime(best.arrival)}\n` +
       `${escapeHtml(describe(best))}`
     : "Не нашёл ни одного варианта — транспорт, похоже, уже не ходит.";
   const others = plans.filter(({ plan }) => plan !== best).map(({ j, plan }) => brief(j, plan));
   if (mode === "quick") notes.push("Загружаю живой прогноз…");
   if (siteDown) notes.push("Сайт транспорта не ответил — часть времени по расписанию");
-  notes.push(`🟢 на карте · ⚪ нет на карте${plans.some((p) => p.plan?.estimated) ? " · ≈ — примерно, по расписанию" : ""}`);
   const list = others.length ? `\n\n<b>Другие варианты</b>\n${others.join("\n")}` : "";
   return `${verdict}${list}${notes.length ? `\n\n<i>${notes.join("\n")}</i>` : ""}`;
 }
