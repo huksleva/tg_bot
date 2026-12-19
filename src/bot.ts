@@ -173,7 +173,7 @@ async function onCallback(ctx: Ctx, cb: CallbackQuery) {
     return onUniScreenCallback(ctx, data, chatId, msg.message_id, cb.id);
   }
   if (msg && data.startsWith("att:")) {
-    return onAttendanceCallback(ctx, data, chatId, cb.from.id, msg.message_id, cb.id);
+    return onAttendanceCallback(ctx, data, chatId, cb.from.id, msg.message_id, cb.id, msg.date);
   }
   if (msg && data.startsWith("heat:")) {
     return onHeatingCallback(ctx, data, chatId, msg.message_id, cb.id);

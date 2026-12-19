@@ -184,16 +184,18 @@ function screenText(ctx: Ctx, date: string, lessons: DayLesson[], mark: Mark | n
 
 /** Нажатия кнопок «att:…». */
 export async function onAttendanceCallback(
-  ctx: Ctx, data: string, chatId: number, userId: number, messageId: number, cbId: string,
+  ctx: Ctx, data: string, chatId: number, userId: number, messageId: number, cbId: string, sentAt?: number,
 ) {
-  const [, action, date = today(), index] = data.split(":");
+  // «Присутствую» без даты в кнопке — отмечаем день, когда пришло сообщение «В вуз», а не сегодня:
+  // так можно отметиться и под вчерашним сообщением. Дата отправки не меняется при обновлении прогноза.
+  const [, action, date = sentAt ? mskDate(sentAt) : today(), index] = data.split(":");
   let lessons: DayLesson[];
   try {
     lessons = await dayLessons(ctx, date);
   } catch {
     return void (await ctx.tg.answer(cbId, "Сайт расписания не ответил, попробуй позже"));
   }
-  if (!lessons.length) return void (await ctx.tg.answer(cbId, "Сегодня пар нет"));
+  if (!lessons.length) return void (await ctx.tg.answer(cbId, date === today() ? "Сегодня пар нет" : `За ${humanDate(date)} пар не было`));
 
   let mark = await loadMark(ctx, date);
   if (action === "t") {

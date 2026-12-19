@@ -3,7 +3,7 @@ import type { Env } from "./env";
 // --- Минимальные типы Telegram, только то, что используем ---
 export interface User { id: number; first_name: string; username?: string }
 export interface Chat { id: number; type?: string }
-export interface Message { message_id: number; from?: User; chat: Chat; text?: string }
+export interface Message { message_id: number; date: number; from?: User; chat: Chat; text?: string }
 export interface CallbackQuery { id: string; from: User; message?: Message; data?: string }
 export interface Update { update_id: number; message?: Message; callback_query?: CallbackQuery }
 
